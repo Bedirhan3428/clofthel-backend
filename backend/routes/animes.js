@@ -117,7 +117,7 @@ async function healMissingEpisodes(anime) {
   // Find a template URL from existing episodes to reconstruct missing ones
   let templateKey = keys[0];
   let templateUrl = epsMap[String(templateKey)];
-  if (!templateUrl) return;
+  if (!templateUrl || typeof templateUrl !== 'string') return;
 
   const matchPattern = new RegExp(`-${templateKey}-bolum-izle`, 'i');
   if (!matchPattern.test(templateUrl)) {
@@ -1245,6 +1245,52 @@ router.get('/trending', async (req, res) => {
  * AniList ID'siyle veritabanında eşleşen animeyi bulur.
  * Detay sayfasının DB'deki bölüm listesine ulaşması için kullanılır.
  */
+/**
+ * Helper: unpacks anime.episodes & anime.episodes_cache into a clean sorted JSON array
+ */
+function unpackEpisodesList(doc) {
+  if (!doc) return [];
+  const epsMap = doc.episodes || {};
+  const cacheMap = doc.episodes_cache || {};
+  const keys = new Set([...Object.keys(epsMap), ...Object.keys(cacheMap)]);
+  const list = [];
+
+  for (const key of keys) {
+    const num = parseInt(key, 10);
+    if (isNaN(num) || num <= 0) continue;
+    const rawEp = epsMap[key];
+    const cachedEp = cacheMap[key];
+
+    const isObj = rawEp && typeof rawEp === 'object';
+    const epUrl = isObj ? (rawEp.source_url || rawEp.url || '') : (typeof rawEp === 'string' ? rawEp : '');
+    const epTitle = isObj ? (rawEp.title || `${num}. Bölüm`) : `${num}. Bölüm`;
+    const cachedStream = cachedEp && typeof cachedEp === 'object' ? (cachedEp.videoUrl || (cachedEp.sibnetId ? `sibnet:${cachedEp.sibnetId}` : '')) : (typeof cachedEp === 'string' ? cachedEp : '');
+    const streamUrl = (isObj ? (rawEp.stream_url || rawEp.m3u8_url || '') : '') || cachedStream || '';
+    const m3u8Url = (isObj ? (rawEp.m3u8_url || rawEp.stream_url || '') : '') || cachedStream || '';
+    const fansub = (isObj ? rawEp.fansub : null) || (cachedEp && typeof cachedEp === 'object' ? cachedEp.fansub : null) || null;
+    const provider = (isObj ? rawEp.provider : null) || (cachedEp && typeof cachedEp === 'object' ? cachedEp.provider : null) || null;
+
+    if (!epUrl && !streamUrl) continue;
+    list.push({
+      _id: `${doc._id}_${num}`,
+      episode_number: num,
+      number: num,
+      episode_title: epTitle,
+      title: epTitle,
+      url: epUrl,
+      source_url: epUrl,
+      stream_url: streamUrl || null,
+      m3u8_url: m3u8Url || null,
+      fansub,
+      provider,
+      thumbnail: isObj ? (rawEp.thumbnail || null) : null,
+      release_date: isObj ? (rawEp.release_date || null) : null,
+    });
+  }
+
+  return list.sort((a, b) => a.episode_number - b.episode_number);
+}
+
 router.get('/by-anilist/:anilist_id', async (req, res) => {
   try {
     const anilistId = parseInt(req.params.anilist_id, 10);
@@ -1256,10 +1302,19 @@ router.get('/by-anilist/:anilist_id', async (req, res) => {
       return res.status(404).json({ success: false, error: 'Bu anime veritabanında bulunamadı.' });
     }
     const primary = animes.sort((a, b) => (b.total_episodes || 0) - (a.total_episodes || 0))[0];
-    res.set('Cache-Control', 'public, max-age=600, s-maxage=1800');
+    const episodesList = unpackEpisodesList(primary);
+    res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
     res.json({
       success: true,
-      data: formatAnimeDoc(primary),
+      data: {
+        ...formatAnimeDoc(primary),
+        title_romaji: primary.title_romaji || null,
+        title_english: primary.title_english || null,
+        status: primary.status || 'Yayınlandı',
+        episodes_list: episodesList,
+        episodes_cache: primary.episodes_cache || {},
+        updated_at: primary.updated_at || null,
+      },
       variants: animes.map(formatAnimeDoc),
     });
   } catch (error) {
@@ -1712,7 +1767,7 @@ router.get('/:id/episodes', async (req, res, next) => {
   try {
     let anime = null;
     for (const id of ids) {
-      anime = await Anime.findById(id).select('episodes tranimeizle_url format tranimeizle_slug').lean();
+      anime = await Anime.findById(id).select('episodes episodes_cache tranimeizle_url format tranimeizle_slug').lean();
       if (anime) break;
     }
 
@@ -1723,13 +1778,7 @@ router.get('/:id/episodes', async (req, res, next) => {
     // Automatically heal missing episodes dynamically in DB and response
     await healMissingEpisodes(anime);
 
-    const epsMap = anime.episodes || {};
-    let formattedEpisodes = Object.keys(epsMap).map(key => ({
-      _id: `${anime._id}_${key}`,
-      episode_number: parseInt(key) || 1,
-      episode_title: `Bölüm ${key}`,
-      source_url: epsMap[key],
-    })).sort((a, b) => a.episode_number - b.episode_number);
+    let formattedEpisodes = unpackEpisodesList(anime);
 
 
 
@@ -2246,13 +2295,19 @@ router.post('/cache-sync', async (req, res) => {
     const {
       anilist_id,
       anime_title,
+      title_romaji,
+      title_english,
+      format,
+      status,
+      season_year,
       cover_image,
       banner_image,
       genres,
       episodes,
       tranimeizle_slug,
       tranimeizle_url,
-      description
+      description,
+      fansub,
     } = req.body;
 
     if (!anime_title && !anilist_id && !tranimeizle_slug) {
@@ -2262,74 +2317,115 @@ router.post('/cache-sync', async (req, res) => {
     const query = [];
     if (anilist_id) query.push({ anilist_id: parseInt(anilist_id, 10) });
     if (tranimeizle_slug) query.push({ tranimeizle_slug });
-    if (anime_title) query.push({ orijinal_ad: new RegExp(`^${anime_title.trim()}$`, 'i') });
+    if (anime_title && query.length === 0) query.push({ orijinal_ad: new RegExp(`^${escapeRegExp(anime_title.trim())}$`, 'i') });
 
     let anime = await Anime.findOne({ $or: query });
 
-    if (anime) {
-      // Merge episodes if provided
-      if (Array.isArray(episodes) && episodes.length > 0) {
-        if (!anime.episodes) anime.episodes = new Map();
+    const mergeEpisodesIntoDoc = (doc, incomingEpisodes) => {
+      if (!doc.episodes || typeof doc.episodes !== 'object') doc.episodes = {};
+      if (!doc.episodes_cache || typeof doc.episodes_cache !== 'object') doc.episodes_cache = {};
+      const fansubSet = new Set(Array.isArray(doc.fansubs) ? doc.fansubs : []);
+      if (fansub) fansubSet.add(fansub);
 
-        episodes.forEach(ep => {
-          const epKey = String(ep.number || ep.episode || '1');
-          const existing = anime.episodes.get ? anime.episodes.get(epKey) : anime.episodes[epKey];
-          const newEpData = {
-            title: ep.title || existing?.title || `${epKey}. Bölüm`,
-            source_url: ep.url || existing?.source_url || '',
-            stream_url: ep.stream_url || existing?.stream_url || '',
-            fansub: ep.fansub || existing?.fansub || null,
+      incomingEpisodes.forEach(ep => {
+        if (!ep) return;
+        const epNum = parseInt(ep.number || ep.episode_number || ep.episode, 10);
+        if (isNaN(epNum) || epNum <= 0) return;
+        const epKey = String(epNum);
+
+        const existingRaw = doc.episodes[epKey];
+        const existingObj = (existingRaw && typeof existingRaw === 'object')
+          ? existingRaw
+          : (typeof existingRaw === 'string' ? { source_url: existingRaw } : {});
+
+        const nextStreamUrl = ep.stream_url || ep.m3u8_url || ep.video_url || existingObj.stream_url || '';
+        const nextM3u8Url = ep.m3u8_url || ep.stream_url || ep.video_url || existingObj.m3u8_url || '';
+        const nextFansub = ep.fansub || existingObj.fansub || fansub || null;
+        if (nextFansub) fansubSet.add(nextFansub);
+
+        doc.episodes[epKey] = {
+          title: ep.title || ep.episode_title || existingObj.title || `${epKey}. Bölüm`,
+          source_url: ep.url || ep.source_url || existingObj.source_url || '',
+          stream_url: nextStreamUrl,
+          m3u8_url: nextM3u8Url,
+          fansub: nextFansub,
+          provider: ep.provider || existingObj.provider || null,
+          thumbnail: ep.thumbnail || existingObj.thumbnail || null,
+          release_date: ep.release_date || existingObj.release_date || null,
+          updated_at: Date.now(),
+        };
+
+        if (nextStreamUrl) {
+          doc.episodes_cache[epKey] = {
+            type: nextStreamUrl.startsWith('sibnet:') ? 'sibnet' : (nextStreamUrl.includes('sibnet.ru') ? 'sibnet-direct' : 'aitrvip'),
+            videoUrl: nextStreamUrl,
+            m3u8Url: nextM3u8Url || nextStreamUrl,
+            fansub: nextFansub,
+            provider: ep.provider || existingObj.provider || 'AitrVip',
+            resolvedAt: Date.now(),
           };
+        }
+      });
 
-          if (anime.episodes.set) {
-            anime.episodes.set(epKey, newEpData);
-          } else {
-            anime.episodes[epKey] = newEpData;
-          }
-        });
+      doc.fansubs = Array.from(fansubSet);
+      doc.markModified('episodes');
+      doc.markModified('episodes_cache');
+      doc.total_episodes = Math.max(doc.total_episodes || 0, Object.keys(doc.episodes).length);
+    };
 
-        anime.markModified('episodes');
-        anime.total_episodes = Math.max(anime.total_episodes || 0, episodes.length);
+    if (anime) {
+      if (Array.isArray(episodes) && episodes.length > 0) {
+        mergeEpisodesIntoDoc(anime, episodes);
       }
 
       if (anilist_id && !anime.anilist_id) anime.anilist_id = parseInt(anilist_id, 10);
-      if (cover_image && !anime.cover_image) anime.cover_image = cover_image;
-      if (banner_image && !anime.banner_image) anime.banner_image = banner_image;
-      if (tranimeizle_slug && !anime.tranimeizle_slug) anime.tranimeizle_slug = tranimeizle_slug;
-      if (tranimeizle_url && !anime.tranimeizle_url) anime.tranimeizle_url = tranimeizle_url;
+      if (anime_title && !anime.orijinal_ad) anime.orijinal_ad = anime_title;
+      if (title_romaji) anime.title_romaji = title_romaji;
+      if (title_english) anime.title_english = title_english;
+      if (format) anime.format = format;
+      if (status) anime.status = status;
+      if (season_year) anime.season_year = parseInt(season_year, 10) || anime.season_year;
+      if (cover_image) anime.cover_image = cover_image;
+      if (banner_image) anime.banner_image = banner_image;
+      if (Array.isArray(genres) && genres.length > 0) anime.genres = genres;
+      if (description && !anime.description) anime.description = description;
+      if (tranimeizle_slug) anime.tranimeizle_slug = tranimeizle_slug;
+      if (tranimeizle_url) anime.tranimeizle_url = tranimeizle_url;
+      anime.updated_at = new Date();
 
       await anime.save();
-      return res.json({ success: true, action: 'updated', anime_id: anime._id });
+      console.log(`💾 [DB cache-sync] Güncellendi: "${anime.orijinal_ad}" (AniList: ${anime.anilist_id}, Bölüm: ${anime.total_episodes}, Fansubs: [${(anime.fansubs || []).join(', ')}])`);
+      return res.json({ success: true, action: 'updated', anime_id: anime._id, total_episodes: anime.total_episodes });
     } else {
-      // Create new lightweight cache record
-      const episodesMap = {};
-      if (Array.isArray(episodes)) {
-        episodes.forEach(ep => {
-          const epKey = String(ep.number || ep.episode || '1');
-          episodesMap[epKey] = {
-            title: ep.title || `${epKey}. Bölüm`,
-            source_url: ep.url || '',
-            stream_url: ep.stream_url || '',
-            fansub: ep.fansub || null,
-          };
-        });
-      }
-
+      const safeSlug = tranimeizle_slug || (tranimeizle_url ? String(tranimeizle_url).split('/anime/')[1]?.split(/[?#]/)[0] : null) || (anilist_id ? `anilist-${anilist_id}` : `anime-${Date.now()}`);
       const newDoc = new Anime({
-        orijinal_ad: anime_title || 'Bilinmeyen Anime',
+        orijinal_ad: anime_title || title_english || title_romaji || 'Bilinmeyen Anime',
+        title_romaji: title_romaji || null,
+        title_english: title_english || null,
         anilist_id: anilist_id ? parseInt(anilist_id, 10) : null,
-        tranimeizle_slug: tranimeizle_slug || null,
+        tranimeizle_slug: safeSlug,
         tranimeizle_url: tranimeizle_url || null,
+        format: format || 'TV',
+        status: status || null,
+        season_year: season_year ? parseInt(season_year, 10) : null,
         cover_image: cover_image || null,
         banner_image: banner_image || null,
         genres: Array.isArray(genres) ? genres : [],
         description: description || null,
-        total_episodes: Array.isArray(episodes) ? episodes.length : 0,
-        episodes: episodesMap
+        fansubs: fansub ? [fansub] : [],
+        total_episodes: 0,
+        episodes: {},
+        episodes_cache: {},
+        updated_at: new Date(),
       });
 
+      if (Array.isArray(episodes) && episodes.length > 0) {
+        mergeEpisodesIntoDoc(newDoc, episodes);
+      }
+
       await newDoc.save();
-      return res.json({ success: true, action: 'created', anime_id: newDoc._id });
+      console.log(`💾 [DB cache-sync] Oluşturuldu: "${newDoc.orijinal_ad}" (AniList: ${newDoc.anilist_id}, Bölüm: ${newDoc.total_episodes}, Fansubs: [${(newDoc.fansubs || []).join(', ')}])`);
+      return res.json({ success: true, action: 'created', anime_id: newDoc._id, total_episodes: newDoc.total_episodes });
     }
   } catch (err) {
     console.error('[POST /api/animes/cache-sync] Error:', err.message);

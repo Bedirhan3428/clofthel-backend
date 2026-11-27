@@ -19,9 +19,25 @@ const animeSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    title_romaji: {
+      type: String,
+      default: null,
+    },
+    title_english: {
+      type: String,
+      default: null,
+    },
     format: {
       type: String,
       default: null,
+    },
+    status: {
+      type: String,
+      default: null,
+    },
+    fansubs: {
+      type: [String],
+      default: [],
     },
     total_episodes: {
       type: Number,
@@ -34,6 +50,10 @@ const animeSchema = new mongoose.Schema(
     episodes_cache: {
       type: mongoose.Schema.Types.Mixed,
       default: {},
+    },
+    updated_at: {
+      type: Date,
+      default: Date.now,
     },
     comparable_base_slug: {
       type: String,
