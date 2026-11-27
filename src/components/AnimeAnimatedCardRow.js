@@ -4,7 +4,6 @@ import {
   View,
   Text,
   StyleSheet,
-  
   TouchableOpacity,
   ActivityIndicator,
   Animated,
@@ -12,35 +11,30 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import AnimeTitleLogo from './AnimeTitleLogo';
 import {
   COLORS,
   SPACING,
-  FONT_SIZES,
   FONT_WEIGHTS,
   BORDER_RADIUS,
-  SHADOWS,
 } from '../constants/theme';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const ITEM_SIZE = SCREEN_WIDTH * 0.72;
-const SPACING_ITEM = 10;
+const ITEM_SIZE = SCREEN_WIDTH * 0.68;
+const SPACING_ITEM = 8;
 const FULL_SIZE = ITEM_SIZE + SPACING_ITEM * 2;
 
-export default function AnimeAnimatedCardRow({ title, data, loading, onAnimePress, onSeeAll, titleStyle }) {
+export default function AnimeAnimatedCardRow({ title, data, loading, onAnimePress, onSeeAll }) {
   const scrollX = useRef(new Animated.Value(0)).current;
 
   if (loading) {
     return (
       <View style={styles.container}>
         <View style={styles.sectionHeader}>
-          <View style={styles.sectionTitleRow}>
-            <View style={styles.accentBar} />
-            <Text style={[styles.sectionTitle, titleStyle]}>{title}</Text>
-          </View>
+          <Text style={styles.sectionTitle}>{title}</Text>
         </View>
         <View style={styles.loadingRow}>
-          <ActivityIndicator size="large" color={COLORS.accent} />
-          <Text style={styles.loadingText}>Yükleniyor…</Text>
+          <ActivityIndicator size="small" color={COLORS.textSecondary} />
         </View>
       </View>
     );
@@ -51,14 +45,11 @@ export default function AnimeAnimatedCardRow({ title, data, loading, onAnimePres
   return (
     <View style={styles.container}>
       <View style={styles.sectionHeader}>
-        <View style={styles.sectionTitleRow}>
-          <View style={styles.accentBar} />
-          <Text style={[styles.sectionTitle, titleStyle]}>{title}</Text>
-        </View>
+        <Text style={styles.sectionTitle}>{title}</Text>
         {onSeeAll && (
           <TouchableOpacity activeOpacity={0.7} style={styles.seeAllButton} onPress={onSeeAll}>
             <Text style={styles.seeAllText}>Tümü</Text>
-            <Ionicons name="chevron-forward" size={16} color={COLORS.accent} />
+            <Ionicons name="chevron-forward" size={14} color={COLORS.textSecondary} />
           </TouchableOpacity>
         )}
       </View>
@@ -90,45 +81,59 @@ export default function AnimeAnimatedCardRow({ title, data, loading, onAnimePres
 
           const scale = scrollX.interpolate({
             inputRange,
-            outputRange: [0.85, 1, 0.85],
+            outputRange: [0.9, 1, 0.9],
             extrapolate: 'clamp',
           });
 
           const opacity = scrollX.interpolate({
             inputRange,
-            outputRange: [0.6, 1, 0.6],
+            outputRange: [0.65, 1, 0.65],
             extrapolate: 'clamp',
           });
 
           const imageSource = item.coverImage || item.bannerImage;
+          const anilistId = item.anilist_id || item.id;
+          const displayTitle = item.title_english || item.title || item.anime_title || '';
 
           return (
             <View style={{ width: FULL_SIZE, alignItems: 'center' }}>
               <Animated.View style={[styles.cardContainer, { transform: [{ scale }], opacity }]}>
                 <TouchableOpacity
-                  activeOpacity={0.9}
+                  activeOpacity={0.88}
                   onPress={() => onAnimePress && onAnimePress(item)}
                   style={styles.card}
                 >
                   {imageSource ? (
-                    <Image source={{ uri: imageSource }} style={styles.image} contentFit="cover" />
+                    <Image
+                      source={{ uri: imageSource }}
+                      style={styles.image}
+                      contentFit="cover"
+                      transition={220}
+                    />
                   ) : (
                     <View style={[styles.image, styles.placeholder]} />
                   )}
 
                   <LinearGradient
-                    colors={['transparent', 'rgba(0,0,0,0.95)']}
+                    colors={['transparent', 'rgba(10, 10, 12, 0.65)', 'rgba(10, 10, 12, 0.96)']}
+                    locations={[0, 0.55, 1]}
                     style={styles.gradient}
                   />
 
                   <View style={styles.cardContent}>
-                    <Text style={styles.cardTitle} numberOfLines={2}>
-                      {item.title || item.anime_title}
-                    </Text>
+                    <AnimeTitleLogo
+                      anilistId={anilistId}
+                      title={displayTitle}
+                      maxWidth={ITEM_SIZE - 32}
+                      maxHeight={54}
+                      align="left"
+                      textStyle={styles.cardTitle}
+                      numberOfLines={2}
+                    />
                     {item.averageScore > 0 && (
                       <View style={styles.scoreRow}>
-                        <Ionicons name="star" size={14} color={COLORS.accent} />
-                        <Text style={styles.scoreText}>{item.averageScore}</Text>
+                        <Ionicons name="star" size={11} color={COLORS.accent} />
+                        <Text style={styles.scoreText}>{(item.averageScore / 10).toFixed(1)}</Text>
                       </View>
                     )}
                   </View>
@@ -144,7 +149,7 @@ export default function AnimeAnimatedCardRow({ title, data, loading, onAnimePres
 
 const styles = StyleSheet.create({
   container: {
-    marginBottom: SPACING.xxl,
+    marginBottom: SPACING.xxl + 2,
   },
   sectionHeader: {
     flexDirection: 'row',
@@ -153,42 +158,33 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.lg,
     marginBottom: SPACING.md,
   },
-  sectionTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  accentBar: {
-    width: 4,
-    height: 20,
-    borderRadius: 2,
-    backgroundColor: COLORS.accent,
-    ...SHADOWS.glow,
-  },
   sectionTitle: {
     color: COLORS.textPrimary,
-    fontSize: FONT_SIZES.title,
+    fontSize: 18,
     fontWeight: FONT_WEIGHTS.bold,
+    letterSpacing: -0.3,
   },
   seeAllButton: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 2,
   },
   seeAllText: {
-    color: COLORS.accent,
-    fontSize: FONT_SIZES.body,
-    fontWeight: FONT_WEIGHTS.semibold,
+    color: COLORS.textSecondary,
+    fontSize: 13,
+    fontWeight: FONT_WEIGHTS.medium,
   },
   cardContainer: {
     width: ITEM_SIZE,
-    height: ITEM_SIZE * 1.2,
+    height: ITEM_SIZE * 1.18,
   },
   card: {
     flex: 1,
     borderRadius: BORDER_RADIUS.lg,
     overflow: 'hidden',
     backgroundColor: COLORS.bgCard,
-    ...SHADOWS.card,
+    borderWidth: 1,
+    borderColor: COLORS.border,
   },
   image: {
     width: '100%',
@@ -202,7 +198,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    height: '50%',
+    height: '58%',
   },
   cardContent: {
     position: 'absolute',
@@ -212,9 +208,11 @@ const styles = StyleSheet.create({
   },
   cardTitle: {
     color: COLORS.textPrimary,
-    fontSize: FONT_SIZES.subtitle,
-    fontWeight: FONT_WEIGHTS.heavy,
-    marginBottom: SPACING.xs,
+    fontSize: 17,
+    fontWeight: FONT_WEIGHTS.bold,
+    lineHeight: 21,
+    letterSpacing: -0.3,
+    marginBottom: 4,
   },
   scoreRow: {
     flexDirection: 'row',
@@ -222,17 +220,13 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   scoreText: {
-    color: COLORS.accent,
-    fontSize: FONT_SIZES.body,
-    fontWeight: FONT_WEIGHTS.bold,
+    color: COLORS.textSecondary,
+    fontSize: 12,
+    fontWeight: FONT_WEIGHTS.semibold,
   },
   loadingRow: {
-    height: ITEM_SIZE * 1.2,
+    height: ITEM_SIZE * 1.18,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  loadingText: {
-    color: COLORS.textSecondary,
-    marginTop: SPACING.sm,
   },
 });

@@ -19,7 +19,7 @@ export function tokenizeTitleClient(str) {
     .filter(t => t.length >= 1 && !stopwords.includes(t));
 }
 
-export const BASE_URL = 'https://www.tranimeizle.io';
+export const BASE_URL = 'https://www.tranimeizle.live';
 
 export const MOBILE_HEADERS = {
   'User-Agent': 'Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Mobile Safari/537.36',
@@ -29,6 +29,231 @@ export const MOBILE_HEADERS = {
   'Pragma': 'no-cache',
   'Upgrade-Insecure-Requests': '1',
 };
+
+export const API_HEADERS = {
+  'User-Agent': MOBILE_HEADERS['User-Agent'],
+  'Accept': 'application/json, text/plain, */*',
+  'Accept-Language': MOBILE_HEADERS['Accept-Language'],
+  'Origin': BASE_URL,
+  'Referer': `${BASE_URL}/katalog`,
+};
+
+/**
+ * Extracts anime or episode slug from a tranimeizle URL
+ */
+export function extractSlugFromUrl(url) {
+  if (!url || typeof url !== 'string') return '';
+  try {
+    const clean = url.split('?')[0].split('#')[0].replace(/\/+$/, '');
+    const animeMatch = clean.match(/\/anime\/([^\/]+)$/i);
+    if (animeMatch) return decodeURIComponent(animeMatch[1]);
+    const pathMatch = clean.match(/^https?:\/\/[^\/]+\/([^\/]+)$/i) || clean.match(/^\/([^\/]+)$/);
+    if (pathMatch) return decodeURIComponent(pathMatch[1]);
+  } catch (e) {}
+  return '';
+}
+
+/**
+ * Formats ISO/SQL airedAt date into a compact Turkish date string
+ */
+function formatAiredAtTr(airedAt) {
+  if (!airedAt) return '';
+  try {
+    const d = new Date(String(airedAt).replace(' ', 'T'));
+    if (isNaN(d.getTime())) return '';
+    const months = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
+    return `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
+  } catch (e) {
+    return '';
+  }
+}
+
+/**
+ * Queries tranimeizle.live Algolia-compatible catalog search JSON API
+ */
+export async function searchCatalogApi(query, hitsPerPage = 36, timeoutMs = 8000) {
+  if (!query || !String(query).trim()) return { ok: false, blocked: false, hits: [] };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(`${BASE_URL}/api/search/catalog`, {
+      method: 'POST',
+      headers: {
+        ...API_HEADERS,
+        'Content-Type': 'application/json',
+        'Referer': `${BASE_URL}/katalog?q=${encodeURIComponent(String(query).trim())}`,
+      },
+      body: JSON.stringify({
+        requests: [
+          {
+            indexName: 'anime',
+            params: {
+              query: String(query).trim(),
+              hitsPerPage,
+              page: 0,
+            },
+          },
+        ],
+      }),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+
+    const text = await res.text();
+    if (!res.ok || isBotBlocked(text, text.length)) {
+      return { ok: false, status: res.status, blocked: res.status === 403 || isBotBlocked(text, text.length), hits: [] };
+    }
+
+    const json = JSON.parse(text);
+    const rawHits = json?.results?.[0]?.hits || [];
+    const hits = rawHits
+      .filter(h => h && h.slug)
+      .map(h => ({
+        url: `${BASE_URL}/anime/${h.slug}`,
+        slug: h.slug,
+        id: h.id || h.objectID || '',
+        title: h.title?.primary || h.title?.romaji || h.title?.english || '',
+        title_primary: h.title?.primary || '',
+        title_romaji: h.title?.romaji || '',
+        title_english: h.title?.english || '',
+        format: h.type || '',
+        year: h.year || null,
+        episodeCount: h.episodeCount || 0,
+        status: h.status || '',
+        posterUrl: h.posterUrl || '',
+        fromCatalogApi: true,
+      }));
+
+    return { ok: true, status: res.status, blocked: false, hits };
+  } catch (err) {
+    clearTimeout(timer);
+    return { ok: false, status: 0, blocked: false, error: err.message, hits: [] };
+  }
+}
+
+/**
+ * Fetches full anime metadata JSON from tranimeizle.live/api/anime/{slug}
+ * Contains externalLinks (including exact AniList & MyAnimeList IDs!)
+ */
+export async function fetchAnimeDetailApi(slugOrUrl, timeoutMs = 6000) {
+  const slug = slugOrUrl && slugOrUrl.includes('/') ? extractSlugFromUrl(slugOrUrl) : String(slugOrUrl || '').trim();
+  if (!slug) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${BASE_URL}/api/anime/${encodeURIComponent(slug)}`, {
+      method: 'GET',
+      headers: {
+        ...API_HEADERS,
+        'Referer': `${BASE_URL}/anime/${encodeURIComponent(slug)}`,
+      },
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const text = await res.text();
+    if (isBotBlocked(text, text.length)) return null;
+    return JSON.parse(text);
+  } catch (err) {
+    clearTimeout(timer);
+    return null;
+  }
+}
+
+/**
+ * Extracts exact AniList and MyAnimeList IDs from tranimeizle anime detail externalLinks
+ */
+export function extractExternalIds(animeDetail) {
+  const result = { anilistId: null, malId: null };
+  const links = animeDetail?.externalLinks;
+  if (!Array.isArray(links)) return result;
+
+  for (const link of links) {
+    if (!link || !link.url) continue;
+    const url = String(link.url);
+    if (!result.anilistId && (link.provider === 'aniList' || /anilist\.co\/anime\//i.test(url))) {
+      const m = url.match(/anilist\.co\/anime\/(\d+)/i);
+      if (m) result.anilistId = parseInt(m[1], 10);
+    }
+    if (!result.malId && (link.provider === 'myAnimeList' || /myanimelist\.net\/anime\//i.test(url))) {
+      const m = url.match(/myanimelist\.net\/anime\/(\d+)/i);
+      if (m) result.malId = parseInt(m[1], 10);
+    }
+  }
+  return result;
+}
+
+/**
+ * Fetches full episode list JSON from tranimeizle.live/api/anime/{slug}/episodes?limit=3000
+ * Returns exact irregular episode slugs for every published episode.
+ */
+export async function fetchEpisodesApi(slugOrUrl, timeoutMs = 9000) {
+  const slug = slugOrUrl && slugOrUrl.includes('/') ? extractSlugFromUrl(slugOrUrl) : String(slugOrUrl || '').trim();
+  if (!slug) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${BASE_URL}/api/anime/${encodeURIComponent(slug)}/episodes?limit=3000`, {
+      method: 'GET',
+      headers: {
+        ...API_HEADERS,
+        'Referer': `${BASE_URL}/anime/${encodeURIComponent(slug)}`,
+      },
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const text = await res.text();
+    if (isBotBlocked(text, text.length)) return null;
+    const json = JSON.parse(text);
+    const items = Array.isArray(json?.items) ? json.items : (Array.isArray(json) ? json : []);
+
+    const epsByNum = new Map();
+    for (const item of items) {
+      if (!item || !item.slug) continue;
+      const epNum = parseInt(item.number, 10);
+      if (isNaN(epNum) || epNum <= 0) continue;
+
+      const epUrl = `${BASE_URL}/${String(item.slug).replace(/^\/+/, '')}`;
+      const rawTitle = item.naming?.titleEn || item.naming?.titleRomaji || item.title || `${epNum}. Bölüm`;
+      const lowerSlug = String(item.slug).toLowerCase();
+      if (lowerSlug.includes('ozel-bolum') || /[-_](?:ova|oad|sp)[-_]/i.test(lowerSlug)) {
+        continue;
+      }
+
+      const thumb = item.thumbnailUrl
+        ? (item.thumbnailUrl.startsWith('http') ? item.thumbnailUrl : `${BASE_URL}${item.thumbnailUrl.startsWith('/') ? '' : '/'}${item.thumbnailUrl}`)
+        : '';
+
+      if (!epsByNum.has(epNum)) {
+        epsByNum.set(epNum, {
+          number: epNum,
+          title: rawTitle,
+          url: epUrl,
+          slug: item.slug,
+          thumbnail: thumb,
+          release_date: formatAiredAtTr(item.airedAt),
+          filler: Boolean(item.filler),
+          recap: Boolean(item.recap),
+          fromApi: true,
+        });
+      }
+    }
+
+    const sorted = Array.from(epsByNum.values()).sort((a, b) => a.number - b.number);
+    sorted.fromApi = true;
+    sorted.totalCount = sorted.length;
+    sorted.overviewUrl = `${BASE_URL}/anime/${slug}`;
+    sorted.paginationLinks = [];
+    return sorted;
+  } catch (err) {
+    clearTimeout(timer);
+    return null;
+  }
+}
 
 /**
  * Robust HTTP GET with timeout
@@ -100,56 +325,116 @@ export function transformExplorerToM3u8(url) {
 }
 
 /**
- * 1. Search Tranimeizle and pick the best matching anime overview URL
+ * Builds pinpoint search queries from AniList metadata:
+ * 1. Exact AniList Romaji & English titles first (for 100% pinpoint catalog API hits)
+ * 2. Exact season/title
+ * 3. Clean base franchise titles (to retrieve all seasons/parts in one query)
+ * 4. Synonyms fallback
  */
-export async function searchTranimeizleMatch(animeInfo) {
-  const queriesToTry = [];
+export function buildPinpointSearchQueries(animeInput, targetSeason = 1) {
+  const animeInfo = typeof animeInput === 'object' && animeInput !== null
+    ? animeInput
+    : { title: String(animeInput || ''), title_romaji: String(animeInput || '') };
 
-  // Construct queries: Romaji, English, and synonyms
-  if (animeInfo.title_romaji) queriesToTry.push(animeInfo.title_romaji);
-  if (animeInfo.title_english && animeInfo.title_english !== animeInfo.title_romaji) {
-    queriesToTry.push(animeInfo.title_english);
+  const queries = [];
+  const seenLower = new Set();
+  const pushQuery = (q) => {
+    const trimmed = String(q || '').replace(/\s+/g, ' ').trim();
+    if (!trimmed || trimmed.length < 2) return;
+    if (/^\d+[\s.]*(sezon|season)?$/i.test(trimmed)) return;
+    const key = trimmed.toLowerCase();
+    if (!seenLower.has(key)) {
+      seenLower.add(key);
+      queries.push(trimmed);
+    }
+  };
+
+  // 1. Exact AniList titles FIRST (tranimeizle.live indexes exact AniList romaji & english titles!)
+  pushQuery(animeInfo.title_romaji);
+  pushQuery(animeInfo.title_english);
+  pushQuery(animeInfo.season_title);
+  pushQuery(animeInfo.title);
+  pushQuery(animeInfo.orijinal_ad);
+
+  // 2. Clean base franchise queries (guaranteed to return all seasons/parts of the franchise)
+  const rawBaseList = [
+    animeInfo.title_romaji,
+    animeInfo.title_english,
+    animeInfo.franchise_title,
+    animeInfo.parent_title,
+    animeInfo.title,
+  ].filter(Boolean);
+
+  for (const raw of rawBaseList) {
+    const clean = getCleanSearchQuery(raw);
+    if (clean && clean.length >= 3) pushQuery(clean);
+    const franBase = getFranchiseBaseTitle(raw);
+    if (franBase && franBase.length >= 3) pushQuery(franBase);
+    // Short core title for long subtitles / light-novel titles
+    const beforeColon = String(raw).split(/[:：–—]/)[0].trim();
+    if (beforeColon && beforeColon.length >= 4 && beforeColon.length < String(raw).length - 3) {
+      pushQuery(getCleanSearchQuery(beforeColon) || beforeColon);
+    }
+    const words = (clean || '').split(/\s+/).filter(Boolean);
+    if (words.length > 5) {
+      pushQuery(words.slice(0, 4).join(' '));
+    }
   }
-  if (animeInfo.orijinal_ad && !queriesToTry.includes(animeInfo.orijinal_ad)) {
-    queriesToTry.push(animeInfo.orijinal_ad);
-  }
+
+  // 3. Synonyms fallback (up to 3)
   if (Array.isArray(animeInfo.synonyms)) {
-    animeInfo.synonyms.slice(0, 2).forEach(s => {
-      if (s && !queriesToTry.includes(s)) queriesToTry.push(s);
+    animeInfo.synonyms.slice(0, 3).forEach(s => {
+      if (s && !/[\u3000-\u9fff\uac00-\ud7af]/.test(s)) {
+        pushQuery(s);
+      }
     });
   }
 
-  const seasonSuffix = animeInfo.seasonYear && animeInfo.season
-    ? (animeInfo.seasonNumber > 1 ? ` ${animeInfo.seasonNumber}. Sezon` : '')
-    : '';
+  return queries;
+}
 
-  for (const rawQuery of queriesToTry) {
-    const query = `${rawQuery}${seasonSuffix}`.trim();
-    // Try both search endpoints used by tranimeizle
-    const searchUrls = [
-      `${BASE_URL}/arama/${encodeURIComponent(query)}`,
-      `${BASE_URL}/arama?q=${encodeURIComponent(query)}`,
-    ];
+/**
+ * 1. Search Tranimeizle and pick the best pinpoint-matching anime overview URL
+ */
+export async function searchTranimeizleMatch(animeInfo) {
+  const targetSeason = parseInt(animeInfo?.season_number || animeInfo?.seasonNumber || detectSeasonNumber(animeInfo?.season_title || animeInfo?.title_romaji || animeInfo?.title, 1), 10) || 1;
+  const queriesToTry = buildPinpointSearchQueries(animeInfo, targetSeason);
+  const aggregatedByUrl = new Map();
 
-    for (const searchUrl of searchUrls) {
-      try {
-        const { html, size, ok } = await fetchHtml(searchUrl);
-        if (!ok || isBotBlocked(html, size)) {
-          continue;
-        }
+  for (const query of queriesToTry) {
+    // Primary: tranimeizle.live JSON Catalog API (fast, structured, exact Romaji/English titles)
+    const apiRes = await searchCatalogApi(query, 36);
+    if (apiRes.ok && apiRes.hits.length > 0) {
+      apiRes.hits.forEach(h => {
+        if (!aggregatedByUrl.has(h.url)) aggregatedByUrl.set(h.url, h);
+      });
 
-        // Parse anime links from search results
-        const candidateLinks = parseSearchResultsHtml(html);
-        if (candidateLinks.length > 0) {
-          // Score candidates against expected titles
-          const bestMatch = pickBestCandidate(candidateLinks, queriesToTry);
-          if (bestMatch) {
-            return bestMatch;
-          }
-        }
-      } catch (err) {
-        console.warn(`[Resolver] Search error for "${query}":`, err.message);
+      const verified = await matchAndVerifyCandidate(Array.from(aggregatedByUrl.values()), targetSeason, animeInfo);
+      if (verified && (verified.verifiedById || verified.exactTitleMatch)) {
+        return verified.url;
       }
+    }
+    if (apiRes.blocked) break;
+  }
+
+  if (aggregatedByUrl.size > 0) {
+    const best = await matchAndVerifyCandidate(Array.from(aggregatedByUrl.values()), targetSeason, animeInfo);
+    if (best && best.url) return best.url;
+  }
+
+  // Legacy HTML fallback
+  for (const query of queriesToTry.slice(0, 2)) {
+    const searchUrl = `${BASE_URL}/katalog?q=${encodeURIComponent(query)}`;
+    try {
+      const { html, size, ok } = await fetchHtml(searchUrl);
+      if (!ok || isBotBlocked(html, size)) continue;
+      const candidateLinks = parseSearchResultsHtml(html);
+      if (candidateLinks.length > 0) {
+        const bestMatch = matchCandidateForSeason(candidateLinks, targetSeason, animeInfo);
+        if (bestMatch) return bestMatch;
+      }
+    } catch (err) {
+      console.warn(`[Resolver] Search error for "${query}":`, err.message);
     }
   }
 
@@ -158,6 +443,7 @@ export async function searchTranimeizleMatch(animeInfo) {
 
 /**
  * Extracts candidate anime overview links from search HTML
+ * Supports both new Nuxt /katalog cards and legacy .flx-block HTML
  */
 export function parseSearchResultsHtml(html) {
   const candidates = [];
@@ -165,7 +451,29 @@ export function parseSearchResultsHtml(html) {
 
   if (!html) return candidates;
 
-  // Pattern 1: flx-block cards (standard Tranimeizle search results)
+  // Pattern 0: New Nuxt /katalog cards (<a href="/anime/..."><h3>Title</h3>...</a>)
+  const nuxtCardRegex = /<a[^>]+href=["'](\/anime\/[^"'?#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let nMatch;
+  while ((nMatch = nuxtCardRegex.exec(html)) !== null) {
+    let href = nMatch[1].trim();
+    const content = nMatch[2];
+    if (href.includes('-bolum') || href.includes('/arama') || href.includes('/katalog')) continue;
+    href = `${BASE_URL}${href}`;
+    if (seen.has(href)) continue;
+
+    const h3Match = content.match(/<h3[^>]*>([\s\S]*?)<\/h3>/i);
+    const altMatch = content.match(/alt=["']([^"']+)["']/i);
+    let title = h3Match ? h3Match[1].replace(/<[^>]*>/g, '').trim() : (altMatch ? altMatch[1].trim() : '');
+    if (!title) {
+      title = content.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+    if (title && title.length > 1 && title.length < 180) {
+      seen.add(href);
+      candidates.push({ url: href, slug: extractSlugFromUrl(href), title });
+    }
+  }
+
+  // Pattern 1: flx-block cards (legacy Tranimeizle search results)
   const blockRegex = /<div[^>]*class=["'][^"']*flx-block[^"']*["'][^>]*data-href=["']([^"']+)["']/gi;
   let blockMatch;
   while ((blockMatch = blockRegex.exec(html)) !== null) {
@@ -187,7 +495,7 @@ export function parseSearchResultsHtml(html) {
 
     if (title) {
       seen.add(href);
-      candidates.push({ url: href, title, format });
+      candidates.push({ url: href, slug: extractSlugFromUrl(href), title, format });
     }
   }
 
@@ -205,6 +513,7 @@ export function parseSearchResultsHtml(html) {
       !href.includes('/anime/') ||
       href.includes('-bolum') ||
       href.includes('/arama') ||
+      href.includes('/katalog') ||
       href.includes('/kategori') ||
       href === '/'
     ) {
@@ -227,7 +536,7 @@ export function parseSearchResultsHtml(html) {
 
     if (title && title.length > 1 && title.length < 150) {
       seen.add(href);
-      candidates.push({ url: href, title });
+      candidates.push({ url: href, slug: extractSlugFromUrl(href), title });
     }
   }
 
@@ -269,9 +578,9 @@ export function classifyAnimeFormat(item) {
   if (typeof item === 'object' && item !== null) {
     if (item.format) {
       const f = String(item.format).toUpperCase();
-      if (['SPECIAL', 'OVA', 'ONA', 'MUSIC'].includes(f)) return 'SPECIAL';
+      if (['SPECIAL', 'OVA', 'MUSIC'].includes(f)) return 'SPECIAL';
       if (f === 'MOVIE') return 'MOVIE';
-      if (['TV', 'TV_SHORT'].includes(f)) return 'TV';
+      if (['TV', 'TV_SHORT', 'ONA'].includes(f)) return 'TV';
     }
     raw = `${item.title || ''} ${item.title_romaji || ''} ${item.title_english || ''} ${item.url || ''} ${item.label || ''}`;
   } else {
@@ -282,8 +591,8 @@ export function classifyAnimeFormat(item) {
   // Explicit Special / OVA markers that ALWAYS qualify as SPECIAL
   const isExplicitSpecial = /\bozel\s*bolum\b/i.test(low) ||
                             /\bspecial\s*episode\b/i.test(low) ||
-                            /\b(?:ova|oad|ona)\b/i.test(low) ||
-                            /[-_](?:ova|oad|ona|recap|offline|chibi|omake)[-_]/i.test(low) ||
+                            /\b(?:ova|oad)\b/i.test(low) ||
+                            /[-_](?:ova|oad|recap|offline|chibi|omake)[-_]/i.test(low) ||
                             low.includes('offline') ||
                             low.includes('omake') ||
                             low.includes('chibi') ||
@@ -554,14 +863,57 @@ export function detectPartNumber(titleOrUrl, fallback = 1, secondaryUrl = '') {
 }
 
 /**
- * High-precision candidate scoring against AniList metadata (Romaji, English, synonyms, season, format)
+ * Strict exact-comparison title normalizer (preserves season/part words & numbers without rewriting)
+ */
+export function normalizeExactTitle(str) {
+  if (!str) return '';
+  return normalizeTurkish(String(str))
+    .toLowerCase()
+    .replace(/&amp;/g, '&')
+    .replace(/&#039;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Checks whether candidate has an exact pinpoint title match against AniList Romaji/English/Title
+ */
+export function hasPinpointTitleMatch(candidate, animeInfo) {
+  if (!candidate || !animeInfo) return false;
+  const candExactList = [
+    candidate.title_romaji,
+    candidate.title_english,
+    candidate.title_primary,
+    candidate.title,
+  ].map(normalizeExactTitle).filter(t => t.length >= 2);
+
+  const targetExactList = [
+    animeInfo.title_romaji,
+    animeInfo.title_english,
+    animeInfo.season_title,
+    animeInfo.title,
+  ].map(normalizeExactTitle).filter(t => t.length >= 2);
+
+  for (const ct of candExactList) {
+    if (targetExactList.includes(ct)) return true;
+  }
+  return false;
+}
+
+/**
+ * High-precision candidate scoring against AniList metadata (Romaji, English, synonyms, season, format, year)
  */
 export function scoreCandidateAgainstAniList(candidate, animeInput, targetSeason = 1) {
   const animeInfo = typeof animeInput === 'object' && animeInput !== null
     ? animeInput
     : { title: String(animeInput || ''), title_romaji: String(animeInput || '') };
 
-  const candTitle = candidate.title || '';
+  const candTitlePrimary = candidate.title_primary || candidate.title || '';
+  const candTitleRomaji = candidate.title_romaji || '';
+  const candTitleEnglish = candidate.title_english || '';
+  const candTitle = [candTitlePrimary, candTitleRomaji, candTitleEnglish].filter(Boolean).join(' ') || '';
   const candUrl = candidate.url || '';
   const candText = `${candTitle} ${candUrl}`;
   const candNorm = normalizeAnimeTitle(candText);
@@ -570,7 +922,8 @@ export function scoreCandidateAgainstAniList(candidate, animeInput, targetSeason
   // Collect all expected title variants from AniList
   const expectedTitles = [];
   if (animeInfo.title_romaji) expectedTitles.push(animeInfo.title_romaji);
-  if (animeInfo.title_english) expectedTitles.push(animeInfo.title_english);
+  if (animeInfo.title_english && !expectedTitles.includes(animeInfo.title_english)) expectedTitles.push(animeInfo.title_english);
+  if (animeInfo.season_title && !expectedTitles.includes(animeInfo.season_title)) expectedTitles.push(animeInfo.season_title);
   if (animeInfo.title && !expectedTitles.includes(animeInfo.title)) expectedTitles.push(animeInfo.title);
   if (animeInfo.orijinal_ad && !expectedTitles.includes(animeInfo.orijinal_ad)) expectedTitles.push(animeInfo.orijinal_ad);
   if (Array.isArray(animeInfo.synonyms)) {
@@ -597,8 +950,46 @@ export function scoreCandidateAgainstAniList(candidate, animeInput, targetSeason
   if (targetFormat === 'TV' && (candFormat === 'MOVIE' || isMovie(candidate))) {
     return -999999;
   }
-  if (targetFormat === 'MOVIE' && hasExplicitTvSeason) {
+  if (targetFormat === 'MOVIE' && hasExplicitTvSeason && candFormat !== 'MOVIE') {
     return -999999;
+  }
+
+  // Check exact pinpoint title match on structured Romaji / English / Primary fields!
+  const targetRomajiExact = normalizeExactTitle(animeInfo.title_romaji);
+  const targetEnglishExact = normalizeExactTitle(animeInfo.title_english);
+  const targetPrimaryExact = normalizeExactTitle(animeInfo.season_title || animeInfo.title);
+  const candRomajiExact = normalizeExactTitle(candTitleRomaji);
+  const candEnglishExact = normalizeExactTitle(candTitleEnglish);
+  const candPrimaryExact = normalizeExactTitle(candTitlePrimary);
+
+  let exactPinpointBonus = 0;
+  if (targetRomajiExact && candRomajiExact && targetRomajiExact === candRomajiExact) {
+    exactPinpointBonus = 10000;
+  } else if (targetEnglishExact && candEnglishExact && targetEnglishExact === candEnglishExact) {
+    exactPinpointBonus = 10000;
+  } else if (
+    (targetRomajiExact && (candPrimaryExact === targetRomajiExact || candEnglishExact === targetRomajiExact)) ||
+    (targetEnglishExact && (candPrimaryExact === targetEnglishExact || candRomajiExact === targetEnglishExact)) ||
+    (targetPrimaryExact && (candPrimaryExact === targetPrimaryExact || candRomajiExact === targetPrimaryExact || candEnglishExact === targetPrimaryExact))
+  ) {
+    exactPinpointBonus = 8000;
+  }
+
+  // Year alignment bonus / penalty (critical for remakes & multi-season entries)
+  const targetYear = parseInt(animeInfo.startYear || animeInfo.seasonYear || animeInfo.startDate?.year, 10) || 0;
+  const candYear = parseInt(candidate.year, 10) || 0;
+  let yearScore = 0;
+  if (targetYear > 1950 && candYear > 1950) {
+    const diff = Math.abs(targetYear - candYear);
+    if (diff === 0) yearScore = 1500;
+    else if (diff === 1) yearScore = 300;
+    else yearScore = -1200;
+  }
+
+  // If we have an exact Romaji/English pinpoint match AND compatible format (and not wildly different remake year),
+  // return immediately with top priority so named seasons without "2. Sezon" are NEVER falsely disqualified!
+  if (exactPinpointBonus >= 8000 && !(targetYear > 1950 && candYear > 1950 && Math.abs(targetYear - candYear) >= 3)) {
+    return exactPinpointBonus + yearScore + 2500;
   }
 
   const targetPart = animeInfo.part_number || detectPartNumber(animeInfo.title || animeInfo.season_title, 1);
@@ -622,9 +1013,8 @@ export function scoreCandidateAgainstAniList(candidate, animeInput, targetSeason
 
   if (candSeason === 0) {
     if (candIsFinal && isTargetFinal) {
-      candSeason = targetSeason; // Candidate is the final season of the franchise!
+      candSeason = targetSeason;
     } else if (isNamedTarget) {
-      // Target is a named season (e.g. Dragon Ball Z, Dragon Ball Super, Naruto Shippuuden)
       const candTokenSet = new Set(candTokens);
       const matchesDistinct = targetDistinctTokens.every(t => candTokenSet.has(t) || (t.length > 1 && candNorm.includes(t)));
       if (matchesDistinct) {
@@ -642,10 +1032,9 @@ export function scoreCandidateAgainstAniList(candidate, animeInput, targetSeason
   let seasonScore = 0;
   if (targetFormat === 'TV') {
     if (candSeason !== targetSeason) {
-      return -999999; // Strict Zero Tolerance: Disqualify any candidate whose season does not match target!
+      return -999999;
     }
 
-    // If target is Season 1 (no distinct sequel tokens), but candidate has a known sequel token (z, super, gt, daima), disqualify!
     if (!isNamedTarget && targetSeason === 1) {
       const candTokenSet = new Set(candTokens);
       for (const tok of KNOWN_SEQUEL_TOKENS) {
@@ -655,20 +1044,18 @@ export function scoreCandidateAgainstAniList(candidate, animeInput, targetSeason
       }
     }
 
-    // Strict Zero Tolerance for Multi-Part / Kısım:
     if (targetPart > 1 && candPart !== targetPart) {
-      return -999999; // Target is Part 2+, candidate is not matching part!
+      return -999999;
     }
     if (targetPart === 1 && candPart > 1) {
-      return -999999; // Target is Part 1, candidate explicitly specifies Part 2+!
+      return -999999;
     }
 
     seasonScore += 2500;
     if (namedSeasonMatched) {
-      seasonScore += 1500; // Extra bonus for matching exact named season!
+      seasonScore += 1500;
     }
 
-    // Final Season matching bonus / penalty
     if (isTargetFinal && candIsFinal) {
       seasonScore += 1200;
     } else if (!isTargetFinal && candIsFinal) {
@@ -697,59 +1084,198 @@ export function scoreCandidateAgainstAniList(candidate, animeInput, targetSeason
     }
   }
   if (!franchiseMatched && expectedTitles.length > 0) {
-    return -99999; // Doesn't match any title variant of the franchise
+    return -99999;
   }
 
-  // Compare with all AniList title variants
+  // Compare EVERY candidate title field (primary, romaji, english) against ALL AniList title variants
+  const candVariants = [candTitleRomaji, candTitleEnglish, candTitlePrimary].filter(t => t && t.length >= 2);
+  if (candVariants.length === 0) candVariants.push(candUrl);
+
   let bestTitleScore = 0;
-  for (const expected of expectedTitles) {
-    const expNorm = normalizeAnimeTitle(expected);
-    const expTokens = tokenizeTitleClient(expected);
-    if (expTokens.length === 0) continue;
+  for (const candVar of candVariants) {
+    const candTitleNorm = normalizeAnimeTitle(candVar);
+    const candTitleTokens = tokenizeTitleClient(candVar);
 
-    const cleanCandTitle = candTitle && candTitle.length >= 2 ? candTitle : candUrl;
-    const candTitleNorm = normalizeAnimeTitle(cleanCandTitle);
-    const candTitleTokens = tokenizeTitleClient(cleanCandTitle);
+    for (const expected of expectedTitles) {
+      const expNorm = normalizeAnimeTitle(expected);
+      const expTokens = tokenizeTitleClient(expected);
+      if (expTokens.length === 0) continue;
 
-    const sim = stringSimilarityRatio(candTitleNorm, expNorm);
-    let titleScore = sim * 500;
+      const sim = stringSimilarityRatio(candTitleNorm, expNorm);
+      let titleScore = sim * 500;
 
-    // Exact Title Match Bonus: If candidate title is identical to target title, massive priority!
-    if (candTitleNorm === expNorm) {
-      titleScore += 1000;
-    }
-
-    let overlapCount = 0;
-    const expSet = new Set(expTokens);
-    const matchedTokens = new Set();
-    candTitleTokens.forEach(t => {
-      if (expSet.has(t) && !matchedTokens.has(t)) {
-        matchedTokens.add(t);
-        overlapCount++;
+      if (candTitleNorm === expNorm) {
+        titleScore += 1000;
       }
-    });
 
-    const recall = overlapCount / expTokens.length;
-    const precision = candTitleTokens.length > 0 ? (overlapCount / candTitleTokens.length) : 0;
-    const f1 = (precision + recall) > 0 ? (2 * precision * recall) / (precision + recall) : 0;
-    titleScore += f1 * 500;
+      let overlapCount = 0;
+      const expSet = new Set(expTokens);
+      const matchedTokens = new Set();
+      candTitleTokens.forEach(t => {
+        if (expSet.has(t) && !matchedTokens.has(t)) {
+          matchedTokens.add(t);
+          overlapCount++;
+        }
+      });
 
-    if (candTitleNorm.includes(expNorm) || expNorm.includes(candTitleNorm)) {
-      titleScore += 250;
-    }
+      const recall = overlapCount / expTokens.length;
+      const precision = candTitleTokens.length > 0 ? (overlapCount / candTitleTokens.length) : 0;
+      const f1 = (precision + recall) > 0 ? (2 * precision * recall) / (precision + recall) : 0;
+      titleScore += f1 * 500;
 
-    // Extra subtitle / token penalty if candidate has extra tokens not in expected
-    if (candTitleTokens.length > expTokens.length) {
-      const extraTokens = candTitleTokens.filter(t => !expSet.has(t));
-      titleScore -= extraTokens.length * 100;
-    }
+      if (candTitleNorm.includes(expNorm) || expNorm.includes(candTitleNorm)) {
+        titleScore += 250;
+      }
 
-    if (titleScore > bestTitleScore) {
-      bestTitleScore = titleScore;
+      if (candTitleTokens.length > expTokens.length) {
+        const extraTokens = candTitleTokens.filter(t => !expSet.has(t));
+        titleScore -= extraTokens.length * 100;
+      }
+
+      if (titleScore > bestTitleScore) {
+        bestTitleScore = titleScore;
+      }
     }
   }
 
-  return seasonScore + bestTitleScore;
+  return exactPinpointBonus + yearScore + seasonScore + bestTitleScore;
+}
+
+/**
+ * Ranks candidates AND verifies top candidates against tranimeizle.live's exact AniList / MAL externalLinks IDs.
+ * Guarantees 100% pinpoint ("nokta atışı") selection across seasons, parts, named sequels, and remakes.
+ */
+export async function matchAndVerifyCandidate(candidates, seasonNumber = 1, animeInput = '') {
+  if (!candidates || candidates.length === 0) return null;
+  const targetSeason = parseInt(seasonNumber, 10) || 1;
+  const animeInfo = typeof animeInput === 'object' && animeInput !== null
+    ? animeInput
+    : { title: String(animeInput || ''), title_romaji: String(animeInput || '') };
+
+  const targetFormat = classifyAnimeFormat(animeInfo);
+  let pool = candidates.filter(c => c && c.url && /\/anime\/[^/?#]+/i.test(c.url) && !isSpecial(c));
+  if (targetFormat === 'TV') {
+    pool = pool.filter(c => !isMovie(c));
+  }
+  if (pool.length === 0) {
+    pool = candidates.filter(c => c && c.url && /\/anime\/[^/?#]+/i.test(c.url));
+  }
+  if (pool.length === 0) return null;
+
+  const targetAnilistId = parseInt(animeInfo.anilist_id || animeInfo.id, 10) || 0;
+  const targetMalId = parseInt(animeInfo.idMal || animeInfo.mal_id, 10) || 0;
+
+  // Score every candidate; also keep a soft similarity rank for ID verification fallback
+  const scored = pool.map(cand => {
+    const strictScore = scoreCandidateAgainstAniList(cand, animeInfo, targetSeason);
+    const exactTitleMatch = hasPinpointTitleMatch(cand, animeInfo);
+    return { cand, strictScore, exactTitleMatch };
+  }).sort((a, b) => b.strictScore - a.strictScore);
+
+  const validScored = scored.filter(s => s.strictScore >= 0);
+
+  // If we have AniList or MAL ID, verify top candidates against /api/anime/{slug} externalLinks!
+  if (targetAnilistId > 0 || targetMalId > 0) {
+    // Check #1 strict candidate first (fast single request)
+    const toVerify = [];
+    const seenSlugs = new Set();
+    const pushForVerify = (item) => {
+      const slug = item?.cand?.slug || extractSlugFromUrl(item?.cand?.url);
+      if (!slug || seenSlugs.has(slug)) return;
+      seenSlugs.add(slug);
+      toVerify.push({ ...item, slug });
+    };
+
+    validScored.slice(0, 5).forEach(pushForVerify);
+    // Also include top raw catalog hits of matching format in case season heuristic missed a quirky title
+    if (toVerify.length < 6) {
+      pool
+        .filter(c => classifyAnimeFormat(c) === targetFormat)
+        .slice(0, 5)
+        .forEach(c => pushForVerify({ cand: c, strictScore: scoreCandidateAgainstAniList(c, animeInfo, targetSeason), exactTitleMatch: hasPinpointTitleMatch(c, animeInfo) }));
+    }
+
+    const contradictedSlugs = new Set();
+
+    // Fast path: check #1 candidate first
+    if (toVerify.length > 0) {
+      const first = toVerify[0];
+      const detail = await fetchAnimeDetailApi(first.slug);
+      if (detail) {
+        const ids = extractExternalIds(detail);
+        if ((targetAnilistId > 0 && ids.anilistId === targetAnilistId) || (targetMalId > 0 && ids.malId === targetMalId)) {
+          return {
+            url: first.cand.url,
+            slug: first.slug,
+            candidate: first.cand,
+            score: first.strictScore,
+            exactTitleMatch: first.exactTitleMatch,
+            verifiedById: true,
+          };
+        }
+        if ((targetAnilistId > 0 && ids.anilistId && ids.anilistId !== targetAnilistId) ||
+            (targetMalId > 0 && ids.malId && ids.malId !== targetMalId)) {
+          contradictedSlugs.add(first.slug);
+        }
+      }
+    }
+
+    // Parallel check remaining candidates (#2..#6) if #1 wasn't an ID match
+    if (toVerify.length > 1) {
+      const rest = toVerify.slice(1, 6);
+      const details = await Promise.all(rest.map(item => fetchAnimeDetailApi(item.slug)));
+      for (let i = 0; i < rest.length; i++) {
+        const item = rest[i];
+        const detail = details[i];
+        if (!detail) continue;
+        const ids = extractExternalIds(detail);
+        if ((targetAnilistId > 0 && ids.anilistId === targetAnilistId) || (targetMalId > 0 && ids.malId === targetMalId)) {
+          return {
+            url: item.cand.url,
+            slug: item.slug,
+            candidate: item.cand,
+            score: item.strictScore,
+            exactTitleMatch: item.exactTitleMatch,
+            verifiedById: true,
+          };
+        }
+        if ((targetAnilistId > 0 && ids.anilistId && ids.anilistId !== targetAnilistId) ||
+            (targetMalId > 0 && ids.malId && ids.malId !== targetMalId)) {
+          contradictedSlugs.add(item.slug);
+        }
+      }
+    }
+
+    // Only fall back to a non-contradicted strict match (never pick an anime whose AniList ID explicitly belongs to a different season/anime!)
+    const fallbackUncontradicted = validScored.find(s => {
+      const slug = s.cand.slug || extractSlugFromUrl(s.cand.url);
+      return !contradictedSlugs.has(slug);
+    });
+    if (fallbackUncontradicted) {
+      return {
+        url: fallbackUncontradicted.cand.url,
+        slug: fallbackUncontradicted.cand.slug || extractSlugFromUrl(fallbackUncontradicted.cand.url),
+        candidate: fallbackUncontradicted.cand,
+        score: fallbackUncontradicted.strictScore,
+        exactTitleMatch: fallbackUncontradicted.exactTitleMatch,
+        verifiedById: false,
+      };
+    }
+
+    return null;
+  }
+
+  // No AniList/MAL ID provided: use strict score winner
+  if (validScored.length === 0) return null;
+  const top = validScored[0];
+  return {
+    url: top.cand.url,
+    slug: top.cand.slug || extractSlugFromUrl(top.cand.url),
+    candidate: top.cand,
+    score: top.strictScore,
+    exactTitleMatch: top.exactTitleMatch,
+    verifiedById: false,
+  };
 }
 
 /**
@@ -898,12 +1424,19 @@ export function matchCandidateForSeason(candidates, seasonNumber = 1, animeInput
 
   const targetFormat = classifyAnimeFormat(animeInfo);
 
-  // STRICT RULE: Filter out all specials completely — specials are never wanted!
-  let pool = candidates.filter(c => !isSpecial(c));
+  // STRICT RULE: Only valid tranimeizle /anime/ links, never ads or /takvim!
+  const safeCandidates = candidates.filter(c => {
+    const u = String(c?.url || '');
+    return /^(\/|https?:\/\/[^/]*tranimeizle[^/]*\/)/i.test(u) && /\/anime\/[^/?#]+/i.test(u);
+  });
+  if (safeCandidates.length === 0) return null;
+
+  // Filter out specials/OVAs
+  let pool = safeCandidates.filter(c => !isSpecial(c));
   if (targetFormat === 'TV') {
     pool = pool.filter(c => !isMovie(c));
   }
-  if (pool.length === 0) pool = candidates;
+  if (pool.length === 0) pool = safeCandidates;
 
   let bestScore = -999999;
   let bestCandidate = null;
@@ -949,8 +1482,10 @@ export function extractSeasonsFromCandidates(candidates, baseAnimeId = 'anime') 
       seasonsMap.set(seasonNum, {
         _id: `${baseAnimeId}_s${seasonNum}`,
         season_number: seasonNum,
-        label: `${seasonNum}. Sezon`,
+        label: cand.title_english || cand.title_romaji || cand.title || `${seasonNum}. Sezon`,
         title: cand.title,
+        title_romaji: cand.title_romaji || '',
+        title_english: cand.title_english || '',
         url: cand.url,
         category: 'seasons'
       });
@@ -964,13 +1499,54 @@ export function extractSeasonsFromCandidates(candidates, baseAnimeId = 'anime') 
 
 /**
  * Parses episode links from anime detail HTML
- * Supports .animeDetail-items li (both .episodeBtn data-slug and a[href]), flx-block, and <a> lists
+ * Supports new Nuxt a[data-slug] (.ep-tile / .ep-card), legacy .animeDetail-items li, flx-block, and <a> lists
  */
 export function parseEpisodesHtml(html, currentUrl = '') {
   if (!html) return [];
 
   const seenUrls = new Set();
   const epsByNumber = new Map();
+
+  // Pattern -1: New Nuxt EpisodePanel (<a href="/..." data-slug="..." title="...">)
+  const slugAnchorRegex = /<a([^>]*data-slug=["']([^"']+)["'][^>]*)>([\s\S]*?)<\/a>/gi;
+  let saMatch;
+  while ((saMatch = slugAnchorRegex.exec(html)) !== null) {
+    const attrs = saMatch[1];
+    const slug = saMatch[2].trim();
+    const content = saMatch[3];
+    if (!slug) continue;
+
+    const href = slug.startsWith('http') ? slug : `${BASE_URL}/${slug.replace(/^\/+/, '')}`;
+    if (seenUrls.has(href)) continue;
+
+    const titleAttr = attrs.match(/title=["']([^"']+)["']/i);
+    const numSpan = content.match(/<span[^>]*class=["'][^"']*ep-num[^"']*["'][^>]*>([^<]+)<\/span>/i) ||
+                    content.match(/<span[^>]*>\s*(\d+)\s*<\/span>/i);
+    const epNumFromSlug = slug.match(/[-_](\d+)[-_]bolum/i) || slug.match(/bolum[-_](\d+)/i);
+    const epNum = numSpan
+      ? parseInt(String(numSpan[1]).replace(/\D/g, ''), 10)
+      : (epNumFromSlug ? parseInt(epNumFromSlug[1], 10) : null);
+
+    if (!epNum || isNaN(epNum) || epNum <= 0) continue;
+    const lowerSlug = slug.toLowerCase();
+    if (lowerSlug.includes('ozel-bolum') || /[-_](?:ova|oad|sp)[-_]/i.test(lowerSlug)) continue;
+
+    const imgMatch = content.match(/<img[^>]+src=["']([^"']+)["']/i);
+    const thumb = imgMatch ? imgMatch[1].trim() : '';
+    const epTitle = (titleAttr ? titleAttr[1].trim() : '') || `${epNum}. Bölüm`;
+
+    seenUrls.add(href);
+    if (!epsByNumber.has(epNum)) {
+      epsByNumber.set(epNum, {
+        number: epNum,
+        title: epTitle,
+        url: href,
+        slug,
+        thumbnail: thumb,
+        release_date: '',
+      });
+    }
+  }
 
   // Pattern 0: All <li episode items (handles both episodeBtn data-slug and standard <a>)
   const liRegex = /<li([^>]*)>([\s\S]*?)<\/li>/gi;
@@ -1048,10 +1624,10 @@ export function parseEpisodesHtml(html, currentUrl = '') {
       lower.includes('özel') ||
       lower.includes('ozel') ||
       lower.includes('özet') ||
-      /\b(?:ova|oad|ona|sp|special|specials|recap)\b/i.test(lower) ||
+      /\b(?:ova|oad|sp|special|specials|recap)\b/i.test(lower) ||
       lowerHref.includes('ozel-bolum') ||
       lowerHref.includes('special') ||
-      /[-_](?:ova|oad|ona|sp|recap)[-_]/i.test(lowerHref)
+      /[-_](?:ova|oad|sp|recap)[-_]/i.test(lowerHref)
     ) {
       continue;
     }
@@ -1392,10 +1968,28 @@ export function completeMissingEpisodes(extractedEpisodes, targetTotal = 0, anim
 
 /**
  * 2. Fetches anime overview page and extracts all episodes
- * Traverses pagination pages up to batchLimit (default 50), and extrapolates missing episodes
+ * Primary: tranimeizle.live JSON Episodes API (/api/anime/{slug}/episodes?limit=3000) — exact irregular slugs!
+ * Fallback: HTML parsing + pagination
  */
 export async function fetchEpisodesForAnime(animeOverviewUrl, targetTotal = 0, animeTitle = '', targetFormat = '', batchLimit = 50) {
   if (!animeOverviewUrl) return [];
+
+  // Primary: tranimeizle.live JSON API (returns ALL real episodes with exact irregular slugs!)
+  const slug = extractSlugFromUrl(animeOverviewUrl);
+  if (slug && animeOverviewUrl.includes('/anime/')) {
+    const apiEps = await fetchEpisodesApi(slug);
+    if (apiEps && apiEps.length > 0) {
+      const totalCount = apiEps.length;
+      const sliced = batchLimit && batchLimit > 0 ? apiEps.slice(0, batchLimit) : apiEps;
+      sliced.totalCount = totalCount;
+      sliced.overviewUrl = animeOverviewUrl;
+      sliced.paginationLinks = [];
+      sliced.hasMore = totalCount > sliced.length;
+      sliced.fromApi = true;
+      sliced.allEpisodes = apiEps;
+      return sliced;
+    }
+  }
 
   const { html, size, ok } = await fetchHtml(animeOverviewUrl);
   if (!ok || isBotBlocked(html, size)) {
@@ -1425,7 +2019,7 @@ export async function fetchEpisodesForAnime(animeOverviewUrl, targetTotal = 0, a
     const epsByNum = new Map(episodes.map(e => [e.number, e]));
 
     for (const pageUrl of paginationLinks) {
-      if (epsByNum.size >= batchLimit) break; // 50 bölüme ulaşıldığında hemen dur, tüm sayfaları boş yere çekme!
+      if (epsByNum.size >= batchLimit) break;
       try {
         const pageRes = await fetchHtml(pageUrl, 8000);
         if (pageRes.ok && !isBotBlocked(pageRes.html, pageRes.size)) {
@@ -1460,7 +2054,6 @@ export async function fetchEpisodesForAnime(animeOverviewUrl, targetTotal = 0, a
     }];
   }
 
-  // Sadece batchLimit (50) sınırına kadar tamamla (tüm 1000 bölümü tek seferde üretip kastırma!)
   if (episodes.length > 0 && (effectiveTotal > episodes.length || episodes.length < batchLimit)) {
     episodes = completeMissingEpisodes(episodes, effectiveTotal, animeTitle, '', batchLimit);
   } else if (episodes.length > batchLimit) {
@@ -1502,13 +2095,42 @@ export async function fetchNextEpisodesBatch({
     };
   }
 
+  // If existingEpisodes already holds the full API episode pool (fromApi), slice directly — NEVER fabricate slugs!
+  const hasRealPool = Array.isArray(existingEpisodes) && existingEpisodes.length > currentCount && existingEpisodes.some(e => e?.fromApi || e?.slug);
+  if (hasRealPool) {
+    const sorted = [...existingEpisodes].sort((a, b) => (a.number || a.episode_number) - (b.number || b.episode_number));
+    const sliced = sorted.slice(0, nextLimit);
+    const newlyAdded = sorted.slice(currentCount, nextLimit);
+    return {
+      episodes: sorted,
+      newEpisodes: newlyAdded,
+      hasMore: sorted.length > sliced.length,
+      totalCount: sorted.length
+    };
+  }
+
+  // Try fetching full real episode list via tranimeizle.live JSON API first!
+  const slug = extractSlugFromUrl(overviewUrl);
+  if (slug && overviewUrl.includes('/anime/')) {
+    const apiEps = await fetchEpisodesApi(slug);
+    if (apiEps && apiEps.length > 0) {
+      const sliced = apiEps.slice(0, nextLimit);
+      const newlyAdded = apiEps.filter(ep => ep.number > currentCount && ep.number <= (sliced[sliced.length - 1]?.number || nextLimit));
+      return {
+        episodes: apiEps,
+        newEpisodes: newlyAdded,
+        hasMore: apiEps.length > sliced.length,
+        totalCount: apiEps.length
+      };
+    }
+  }
+
   const epsByNum = new Map();
   (existingEpisodes || []).forEach(ep => {
     const num = parseInt(ep.number || ep.episode_number, 10);
     if (!isNaN(num) && num > 0) epsByNum.set(num, ep);
   });
 
-  // Eğer sitede henüz taranmamış sayfalama linkleri varsa çek
   if (Array.isArray(paginationLinks) && paginationLinks.length > 0) {
     const seenUrls = new Set((existingEpisodes || []).map(e => e.url));
     const estimatedPageStart = Math.max(0, Math.floor(currentCount / 14));
@@ -1535,7 +2157,6 @@ export async function fetchNextEpisodesBatch({
 
   let fullList = Array.from(epsByNum.values()).sort((a, b) => (a.number || a.episode_number) - (b.number || b.episode_number));
 
-  // Eksik bölümleri effectiveTarget'a kadar örüntüyle tamamla
   if (fullList.length < effectiveTarget) {
     fullList = completeMissingEpisodes(fullList, currentTotal || effectiveTarget, animeTitle, defaultThumb, effectiveTarget);
   } else if (fullList.length > effectiveTarget) {
@@ -1558,129 +2179,66 @@ export async function fetchNextEpisodesBatch({
 }
 
 /**
- * Kullanıcı Talebi: Arama yapacaksın -> ilk çıkan sonucun içindeki linke gideceksin -> ordan linkleri çekip listeleyeceksin!
- * Supports both string animeTitle and animeInfo object { title_romaji, title_english, title, synonyms, episodes, format }
+ * Pinpoint AniList -> tranimeizle.live Search & Episode Extraction Pipeline:
+ * 1. Searches POST /api/search/catalog with exact AniList Romaji/English titles first
+ * 2. Scores candidates and verifies against exact AniList/MAL ID via GET /api/anime/{slug}
+ * 3. Fetches exact episode slugs via GET /api/anime/{slug}/episodes?limit=3000
  */
 export async function searchAndExtractEpisodes(animeInput, seasonNum = 1, targetTotalInput = 0, targetFormatInput = '') {
   const targetSeason = parseInt(seasonNum, 10) || 1;
   const animeInfo = typeof animeInput === 'object' && animeInput !== null
-    ? animeInput
+    ? { ...animeInput }
     : { title: String(animeInput || ''), title_romaji: String(animeInput || '') };
 
   const targetTotal = parseInt(animeInfo.episodes || animeInfo.total_episodes || targetTotalInput, 10) || 0;
   const targetFormat = animeInfo.format || targetFormatInput || classifyAnimeFormat(animeInfo);
   animeInfo.format = targetFormat;
-  const primaryTitle = animeInfo.title_romaji || animeInfo.title || '';
+  const primaryTitle = animeInfo.title_romaji || animeInfo.title_english || animeInfo.title || '';
 
-  const targetPart = animeInfo.part_number || detectPartNumber(animeInfo.title || animeInfo.season_title, 1);
-  const isTargetFinal = Boolean(animeInfo.is_final || /\bfinal\b/i.test(animeInfo.title || animeInfo.season_title));
-
-  const isNamedSeason = !hasExplicitSeasonNumber(animeInfo.season_title || animeInfo.title) && targetSeason > 1;
-
-  const queriesToTry = [];
-
-  // 1. If season is a named season (e.g. Dragon Ball Z, Dragon Ball Super, Naruto Shippuuden):
-  // Prioritize the exact clean season titles!
-  if (isNamedSeason) {
-    const namedTitles = [
-      animeInfo.season_title,
-      animeInfo.title,
-      animeInfo.title_romaji,
-      animeInfo.title_english
-    ];
-    for (const nt of namedTitles) {
-      if (!nt) continue;
-      const cleanNt = getCleanSearchQuery(nt);
-      if (cleanNt && cleanNt.length >= 3 && !hasExplicitSeasonNumber(cleanNt) && !queriesToTry.includes(cleanNt)) {
-        queriesToTry.push(cleanNt);
-      }
-    }
-  }
-
-  // 2. All base franchise titles including Romaji, English, Turkish title, and synonyms
-  const allBaseTitles = [
-    animeInfo.title_romaji,
-    animeInfo.title_english,
-    animeInfo.title,
-    animeInfo.season_title,
-    ...(Array.isArray(animeInfo.synonyms) ? animeInfo.synonyms.slice(0, 5) : [])
-  ].filter(Boolean);
-
-  // For tranimeizle, clean base queries (e.g. "Re:Zero kara Hajimeru Isekai Seikatsu", "Mushoku Tensei", "Hyakkano")
-  // and Turkish season queries (e.g. "Hyakkano 2. Sezon") yield 100% accurate results.
-  for (const bt of allBaseTitles) {
-    const cleanBt = getCleanSearchQuery(bt);
-    if (cleanBt && cleanBt.length >= 3 && !/^\d+[\s.]*(sezon|season)?$/i.test(cleanBt)) {
-      // Turkish season queries for multi-part or multi-season
-      if (isTargetFinal && targetPart > 1) {
-        const q1 = `${cleanBt} Final Sezon ${targetPart}. Kısım`;
-        const q2 = `${cleanBt} ${targetSeason}. Sezon ${targetPart}. Kısım`;
-        if (!queriesToTry.includes(q1)) queriesToTry.push(q1);
-        if (!queriesToTry.includes(q2)) queriesToTry.push(q2);
-      } else if (targetPart > 1) {
-        const q1 = `${cleanBt} ${targetSeason}. Sezon ${targetPart}. Kısım`;
-        const q2 = `${cleanBt} ${targetPart}. Kısım`;
-        if (!queriesToTry.includes(q1)) queriesToTry.push(q1);
-        if (!queriesToTry.includes(q2)) queriesToTry.push(q2);
-      } else if (isTargetFinal) {
-        const q1 = `${cleanBt} Final Sezon`;
-        const q2 = `${cleanBt} ${targetSeason}. Sezon Final`;
-        if (!queriesToTry.includes(q1)) queriesToTry.push(q1);
-        if (!queriesToTry.includes(q2)) queriesToTry.push(q2);
-      } else if (targetSeason > 1 && !isNamedSeason) {
-        // Only append "${cleanBt} ${targetSeason}. Sezon" if the season is NOT a named season!
-        const q1 = `${cleanBt} ${targetSeason}. Sezon`;
-        if (!queriesToTry.includes(q1)) queriesToTry.push(q1);
-      }
-
-      // Base franchise query (returns all seasons on tranimeizle)
-      if (!queriesToTry.includes(cleanBt)) queriesToTry.push(cleanBt);
-    }
-  }
-
-  // Also include base franchise title if named season (e.g. "Dragon Ball")
-  const franBase = getFranchiseBaseTitle(animeInfo.franchise_title || animeInfo.parent_title || animeInfo.title_romaji || animeInfo.title);
-  if (franBase && franBase.length >= 3 && !queriesToTry.includes(franBase)) {
-    queriesToTry.push(franBase);
-  }
-
-  if (queriesToTry.length === 0 && animeInfo.orijinal_ad) {
-    const q = getCleanSearchQuery(animeInfo.orijinal_ad);
-    if (q) queriesToTry.push(q);
-  }
-
+  const queriesToTry = buildPinpointSearchQueries(animeInfo, targetSeason);
   const primarySearchQuery = queriesToTry[0] || (typeof animeInput === 'string' ? animeInput : 'anime');
-  let lastSearchUrl = `${BASE_URL}/arama/${encodeURIComponent(primarySearchQuery)}`;
-  let allCandidates = [];
+  const catalogWebUrl = `${BASE_URL}/katalog?q=${encodeURIComponent(primarySearchQuery)}`;
+
+  let lastSearchUrl = catalogWebUrl;
+  const aggregatedByUrl = new Map();
   let isBlocked = false;
+  let bestMatched = null;
 
   for (const rawQuery of queriesToTry) {
-    const searchUrl = `${BASE_URL}/arama/${encodeURIComponent(rawQuery)}`;
-    lastSearchUrl = searchUrl;
-
+    lastSearchUrl = `${BASE_URL}/katalog?q=${encodeURIComponent(rawQuery)}`;
     try {
-      const searchRes = await fetchHtml(searchUrl, 10000);
-      if (!searchRes.ok || isBotBlocked(searchRes.html, searchRes.size)) {
+      const apiRes = await searchCatalogApi(rawQuery, 36);
+      if (apiRes.blocked) {
         isBlocked = true;
-        break; // Cloudflare bot protection is active — immediately fallback to WebView solver!
+        break;
       }
 
-      const candidates = parseSearchResultsHtml(searchRes.html);
-      if (candidates.length > 0) {
-        allCandidates = candidates;
-        const targetUrl = matchCandidateForSeason(candidates, targetSeason, animeInfo);
-        if (targetUrl) {
-          const episodes = await fetchEpisodesForAnime(targetUrl, targetTotal, primaryTitle, targetFormat);
-          if (episodes.length > 0) {
-            return {
-              success: true,
-              targetUrl,
-              episodes,
-              candidates,
-              bestSearchQuery: rawQuery,
-              searchUrl,
-              total: episodes.length
-            };
+      if (apiRes.ok && apiRes.hits.length > 0) {
+        apiRes.hits.forEach(h => {
+          if (!aggregatedByUrl.has(h.url)) aggregatedByUrl.set(h.url, h);
+        });
+
+        const matched = await matchAndVerifyCandidate(Array.from(aggregatedByUrl.values()), targetSeason, animeInfo);
+        if (matched && matched.url) {
+          bestMatched = matched;
+          // Stop searching immediately once verified by exact AniList/MAL ID or exact title match!
+          if (matched.verifiedById || matched.exactTitleMatch) {
+            const episodes = await fetchEpisodesForAnime(matched.url, targetTotal, primaryTitle, targetFormat, 50);
+            if (episodes && episodes.length > 0) {
+              return {
+                success: true,
+                targetUrl: matched.url,
+                slug: matched.slug,
+                verifiedById: Boolean(matched.verifiedById),
+                episodes,
+                allEpisodes: episodes.allEpisodes || episodes,
+                candidates: Array.from(aggregatedByUrl.values()),
+                bestSearchQuery: rawQuery,
+                searchUrl: lastSearchUrl,
+                total: episodes.totalCount || episodes.length,
+                fromApi: Boolean(episodes.fromApi),
+              };
+            }
           }
         }
       }
@@ -1689,22 +2247,145 @@ export async function searchAndExtractEpisodes(animeInput, seasonNum = 1, target
     }
   }
 
+  // If we collected candidates across queries and have a non-verified high-confidence match, fetch its episodes now
+  if (!isBlocked && aggregatedByUrl.size > 0) {
+    const finalMatch = bestMatched || await matchAndVerifyCandidate(Array.from(aggregatedByUrl.values()), targetSeason, animeInfo);
+    if (finalMatch && finalMatch.url) {
+      const episodes = await fetchEpisodesForAnime(finalMatch.url, targetTotal, primaryTitle, targetFormat, 50);
+      if (episodes && episodes.length > 0) {
+        return {
+          success: true,
+          targetUrl: finalMatch.url,
+          slug: finalMatch.slug,
+          verifiedById: Boolean(finalMatch.verifiedById),
+          episodes,
+          allEpisodes: episodes.allEpisodes || episodes,
+          candidates: Array.from(aggregatedByUrl.values()),
+          bestSearchQuery: primarySearchQuery,
+          searchUrl: catalogWebUrl,
+          total: episodes.totalCount || episodes.length,
+          fromApi: Boolean(episodes.fromApi),
+        };
+      }
+    }
+  }
+
   return {
     success: false,
     blocked: isBlocked,
-    empty: allCandidates.length === 0,
-    searchUrl: lastSearchUrl,
+    empty: aggregatedByUrl.size === 0,
+    searchUrl: catalogWebUrl,
     bestSearchQuery: primarySearchQuery,
-    candidates: allCandidates
+    candidates: Array.from(aggregatedByUrl.values()),
   };
 }
 
 /**
  * 3. Resolves stream URL for a specific episode page
- * Extracts /explorer/ m3u8, Sibnet ID, or direct video
+ * Primary: tranimeizle.live JSON Episode API (/api/episode/{slug}) -> /api/watch/{video.id}
+ * Fallback: Legacy HTML /explorer/ m3u8, Sibnet ID, or direct iframe
  */
-export async function resolveEpisodeStream(episodeUrl) {
+export async function resolveEpisodeStream(episodeUrl, fansubPriority = ['TRanimeizle', 'seicode', 'BabaPro Fansub']) {
   if (!episodeUrl) return null;
+
+  // Primary: tranimeizle.live JSON API
+  const epSlug = extractSlugFromUrl(episodeUrl);
+  if (epSlug && episodeUrl.includes('tranimeizle.')) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      const res = await fetch(`${BASE_URL}/api/episode/${encodeURIComponent(epSlug)}`, {
+        method: 'GET',
+        headers: {
+          ...API_HEADERS,
+          'Referer': `${BASE_URL}/${encodeURIComponent(epSlug)}`,
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (res.ok) {
+        const text = await res.text();
+        if (!isBotBlocked(text, text.length)) {
+          const epData = JSON.parse(text);
+          const videos = Array.isArray(epData?.videos) ? epData.videos : [];
+          if (videos.length > 0) {
+            const priorities = Array.isArray(fansubPriority) && fansubPriority.length > 0
+              ? fansubPriority
+              : ['TRanimeizle', 'seicode', 'BabaPro Fansub'];
+
+            const normFs = (s) => normalizeTurkish(String(s || '')).toLowerCase().trim();
+            const findVideo = (predicate) => {
+              for (const p of priorities) {
+                const pNorm = normFs(p);
+                const found = videos.find(v => {
+                  const fNorm = normFs(v.fansubName);
+                  return predicate(v) && fNorm && (fNorm === pNorm || fNorm.includes(pNorm) || pNorm.includes(fNorm));
+                });
+                if (found) return found;
+              }
+              return videos.find(predicate) || null;
+            };
+
+            const availableFansubs = [...new Set(videos.map(v => v?.fansubName).filter(Boolean))];
+            console.log(`🏷️ [Resolver Fansub] Bölüm: ${epSlug} | Mevcut Fansublar: [${availableFansubs.join(', ') || 'Yok'}] | Öncelik: [${priorities.join(' > ')}]`);
+
+            // 1. Prefer native HLS (AitrVip) with user's fansub priority
+            const hlsVideo = findVideo(v => v && v.hls === true) ||
+                             findVideo(v => v && /aitr/i.test(v.providerName || ''));
+            if (hlsVideo && hlsVideo.id) {
+              console.log(`✅ [Resolver Fansub] Seçilen Fansub: "${hlsVideo.fansubName || 'Bilinmiyor'}" | Oynatıcı: ${hlsVideo.providerName || 'AitrVip'} (HLS) | Bölüm: ${epSlug}`);
+              return {
+                streamUrl: `${BASE_URL}/api/watch/${hlsVideo.id}`,
+                episodeSlug: epSlug,
+                videoId: hlsVideo.id,
+                format: 'hls',
+                sourceType: 'tranimeizle_live_hls',
+                fansub: hlsVideo.fansubName || null,
+                provider: hlsVideo.providerName || 'AitrVip',
+                availableFansubs,
+                introStart: hlsVideo.introStart ?? null,
+                introEnd: hlsVideo.introEnd ?? null,
+                outroStart: hlsVideo.outroStart ?? null,
+                outroEnd: hlsVideo.outroEnd ?? null,
+              };
+            }
+
+            // 2. Fallback: Sibnet provider via /api/watch/{id}
+            const sibnetVideo = findVideo(v => v && /sibnet/i.test(v.providerName || ''));
+            if (sibnetVideo && sibnetVideo.id) {
+              const wRes = await fetch(`${BASE_URL}/api/watch/${sibnetVideo.id}`, {
+                method: 'GET',
+                headers: {
+                  ...API_HEADERS,
+                  'Referer': `${BASE_URL}/${encodeURIComponent(epSlug)}`,
+                },
+              });
+              if (wRes.ok) {
+                const wBody = (await wRes.text()).trim();
+                const sibMatch = wBody.match(/video\.sibnet\.ru\/(?:shell\.php\?videoid=|v\/|video)(\d+)/i) ||
+                                 wBody.match(/[?&]videoid=(\d+)/i);
+                if (sibMatch) {
+                  console.log(`✅ [Resolver Fansub] Seçilen Fansub: "${sibnetVideo.fansubName || 'Bilinmiyor'}" | Oynatıcı: ${sibnetVideo.providerName || 'Sibnet'} | Bölüm: ${epSlug}`);
+                  return {
+                    streamUrl: `sibnet:${sibMatch[1]}`,
+                    sibnetId: sibMatch[1],
+                    format: 'sibnet',
+                    sourceType: 'sibnet',
+                    fansub: sibnetVideo.fansubName || null,
+                    provider: sibnetVideo.providerName || 'Sibnet',
+                    availableFansubs,
+                  };
+                }
+              }
+            }
+          }
+        }
+      }
+    } catch (apiErr) {
+      console.warn('[Resolver] /api/episode resolve error, falling back to HTML:', apiErr.message);
+    }
+  }
 
   const { html, size, ok } = await fetchHtml(episodeUrl);
   if (!ok || isBotBlocked(html, size)) {

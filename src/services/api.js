@@ -392,11 +392,11 @@ export const getProfileData = async () => {
       }
       if (data.watchHistory) {
         data.watchHistory = data.watchHistory.map(item => {
-          if (item && item.anime) {
+          if (item && item.anime && item.anime._id) {
             item.anime = enrichedCache.get(item.anime._id) || item.anime;
           }
           return item;
-        }).filter(item => item && item.anime);
+        }).filter(item => item && (item.anime || item.anilistId || item.animeTitle));
       }
       if (data.customLists) {
         data.customLists = data.customLists.map(list => {
@@ -415,10 +415,16 @@ export const getProfileData = async () => {
   }
 };
 
-export const toggleFavorite = async (animeId) => {
+export const toggleFavorite = async (animeId, animeMeta = null) => {
   try {
     const token = await AsyncStorage.getItem('userToken');
-    if (!token) return null;
+    if (!token || token === 'dummy_dev_test_token') return null;
+
+    const payload = {
+      animeId,
+      anilistId: animeMeta?.anilistId || animeMeta?.anilist_id || null,
+      animeMeta: animeMeta || undefined,
+    };
 
     const response = await apiFetch(`${API_BASE_URL}/profile/favorite`, {
       method: 'POST',
@@ -426,7 +432,7 @@ export const toggleFavorite = async (animeId) => {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${token}`
       },
-      body: JSON.stringify({ animeId })
+      body: JSON.stringify(payload)
     });
     const data = await response.json();
     return data.success ? data : null;
@@ -436,10 +442,34 @@ export const toggleFavorite = async (animeId) => {
   }
 };
 
-export const addToHistory = async (animeId, episode, currentTime) => {
+export const addToHistory = async (animeIdOrPayload, episode, currentTime) => {
   try {
     const token = await AsyncStorage.getItem('userToken');
-    if (!token) return null;
+    if (!token || token === 'dummy_dev_test_token') return null;
+
+    const payload =
+      animeIdOrPayload && typeof animeIdOrPayload === 'object'
+        ? {
+            animeId: animeIdOrPayload.animeId || null,
+            anilistId: animeIdOrPayload.anilistId || animeIdOrPayload.anilist_id || null,
+            animeTitle: animeIdOrPayload.animeTitle || null,
+            coverImage: animeIdOrPayload.coverImage || null,
+            bannerImage: animeIdOrPayload.bannerImage || null,
+            episode: animeIdOrPayload.episode ?? animeIdOrPayload.episodeNumber ?? 1,
+            episodeTitle: animeIdOrPayload.episodeTitle || null,
+            episodeUrl: animeIdOrPayload.episodeUrl || null,
+            streamUrl: animeIdOrPayload.streamUrl || null,
+            fansub: animeIdOrPayload.fansub || null,
+            currentTime: Math.floor(animeIdOrPayload.currentTime || 0),
+            duration: Math.floor(animeIdOrPayload.duration || 0),
+          }
+        : {
+            animeId: animeIdOrPayload,
+            episode: episode ?? 1,
+            currentTime: Math.floor(currentTime || 0),
+          };
+
+    if (!payload.animeId && !payload.anilistId) return null;
 
     const response = await apiFetch(`${API_BASE_URL}/profile/history`, {
       method: 'POST',
@@ -447,12 +477,70 @@ export const addToHistory = async (animeId, episode, currentTime) => {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${token}`
       },
-      body: JSON.stringify({ animeId, episode, currentTime: currentTime || 0 })
+      body: JSON.stringify(payload)
     });
     const data = await response.json();
     return data.success ? data : null;
   } catch (err) {
     console.error('addToHistory error', err);
+    return null;
+  }
+};
+
+export const removeFromHistoryApi = async (key) => {
+  try {
+    const token = await AsyncStorage.getItem('userToken');
+    if (!token || token === 'dummy_dev_test_token' || !key) return null;
+
+    const response = await apiFetch(`${API_BASE_URL}/profile/history/${encodeURIComponent(String(key))}`, {
+      method: 'DELETE',
+      headers: {
+        'Authorization': `Bearer ${token}`
+      }
+    });
+    const data = await response.json();
+    return data.success ? data : null;
+  } catch (err) {
+    console.error('removeFromHistoryApi error', err);
+    return null;
+  }
+};
+
+export const getPlayerPreferencesApi = async () => {
+  try {
+    const token = await AsyncStorage.getItem('userToken');
+    if (!token || token === 'dummy_dev_test_token') return null;
+
+    const response = await apiFetch(`${API_BASE_URL}/profile/preferences`, {
+      headers: {
+        'Authorization': `Bearer ${token}`
+      }
+    });
+    const data = await response.json();
+    return data.success ? data.preferences : null;
+  } catch (err) {
+    console.warn('getPlayerPreferencesApi error', err.message);
+    return null;
+  }
+};
+
+export const savePlayerPreferencesApi = async (preferences) => {
+  try {
+    const token = await AsyncStorage.getItem('userToken');
+    if (!token || token === 'dummy_dev_test_token') return null;
+
+    const response = await apiFetch(`${API_BASE_URL}/profile/preferences`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify({ preferences })
+    });
+    const data = await response.json();
+    return data.success ? data.preferences : null;
+  } catch (err) {
+    console.warn('savePlayerPreferencesApi error', err.message);
     return null;
   }
 };
@@ -518,10 +606,10 @@ export const deleteCustomList = async (listId) => {
   }
 };
 
-export const toggleAnimeInList = async (listId, animeId) => {
+export const toggleAnimeInList = async (listId, animeId, animeMeta = null) => {
   try {
     const token = await AsyncStorage.getItem('userToken');
-    if (!token) return null;
+    if (!token || token === 'dummy_dev_test_token') return null;
 
     const response = await apiFetch(`${API_BASE_URL}/profile/lists/anime`, {
       method: 'POST',
@@ -529,7 +617,12 @@ export const toggleAnimeInList = async (listId, animeId) => {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${token}`
       },
-      body: JSON.stringify({ listId, animeId })
+      body: JSON.stringify({
+        listId,
+        animeId,
+        anilistId: animeMeta?.anilistId || animeMeta?.anilist_id || null,
+        animeMeta: animeMeta || undefined,
+      })
     });
     const data = await response.json();
     return data.success ? data : null;
@@ -1049,6 +1142,29 @@ export async function markAllNotificationsAsRead() {
 }
 
 /**
+ * Sunucudan test bildirimi gönderir (DB kaydı + Expo Push)
+ */
+export async function sendTestNotificationApi(title, body) {
+  try {
+    const token = await AsyncStorage.getItem('userToken');
+    if (!token || token === 'dummy_dev_test_token') return null;
+
+    const response = await apiFetch(`${API_BASE_URL}/notifications/test`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify({ title, body })
+    });
+    return await response.json();
+  } catch (err) {
+    console.warn('sendTestNotificationApi error:', err.message);
+    return null;
+  }
+}
+
+/**
  * Yasal metinlerin kabul edildiğini backend'e kaydeder.
  */
 export async function acceptLegalWarningApi() {
@@ -1084,20 +1200,251 @@ export async function checkAppUpdate() {
 }
 
 /**
- * On-demand cache sync from mobile client to MongoDB Atlas
+ * On-demand cache sync from mobile client to MongoDB Atlas (episodes JSON + m3u8/stream URLs + fansub)
  */
 export async function syncAnimeCacheApi(payload) {
   try {
+    const safePayload = { ...payload };
+    // Ensure tranimeizle_slug is always a non-empty string for schema compatibility
+    if (!safePayload.tranimeizle_slug) {
+      const fromUrl = safePayload.tranimeizle_url
+        ? String(safePayload.tranimeizle_url).split('/anime/')[1]?.split(/[?#]/)[0]
+        : '';
+      safePayload.tranimeizle_slug = fromUrl || (safePayload.anilist_id ? `anilist-${safePayload.anilist_id}` : `anime-${Date.now()}`);
+    }
     const response = await apiFetch(`${API_BASE_URL}/animes/cache-sync`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
+      body: JSON.stringify(safePayload)
     });
-    return await response.json();
+    const json = await response.json();
+    if (json?.success) {
+      console.log(`💾 [DB Sync] Başarılı (${json.action || 'ok'}) | Anime: "${safePayload.anime_title || safePayload.tranimeizle_slug}" | AniList: ${safePayload.anilist_id || '-'} | Bölüm paketi: ${Array.isArray(safePayload.episodes) ? safePayload.episodes.length : 0}`);
+    }
+    return json;
   } catch (err) {
     console.warn('[syncAnimeCacheApi] Cache sync skipped:', err.message);
     return { success: false, error: err.message };
   }
+}
+
+/**
+ * Queries Backend MongoDB first by AniList ID for cached anime + episodes JSON + m3u8/stream links + fansub.
+ * Compatible with both upgraded and legacy /by-anilist + /:id/episodes responses.
+ */
+export async function fetchAnimeCacheFromDb(anilistId) {
+  const numId = parseInt(anilistId, 10);
+  if (!numId || isNaN(numId)) return null;
+
+  try {
+    const ts = Date.now();
+    const res = await apiFetch(`${API_BASE_URL}/animes/by-anilist/${numId}?_t=${ts}`, {
+      headers: { 'Cache-Control': 'no-cache' }
+    });
+    if (!res.ok) return null;
+    const json = await res.json();
+    if (!json?.success || !json?.data) return null;
+
+    const doc = json.data;
+    let rawEpisodes = Array.isArray(doc.episodes_list) ? doc.episodes_list : null;
+
+    // Backward-compatible fallback: if /by-anilist didn't inline episodes_list yet, fetch /:mongoId/episodes
+    if ((!rawEpisodes || rawEpisodes.length === 0) && doc._id) {
+      const epRes = await apiFetch(`${API_BASE_URL}/animes/${doc._id}/episodes?_t=${ts}`, {
+        headers: { 'Cache-Control': 'no-cache' }
+      });
+      if (epRes.ok) {
+        const epJson = await epRes.json();
+        if (epJson?.success && Array.isArray(epJson.data)) {
+          rawEpisodes = epJson.data;
+        }
+      }
+    }
+
+    const cacheMap = doc.episodes_cache && typeof doc.episodes_cache === 'object' ? doc.episodes_cache : {};
+    const episodes = [];
+
+    if (Array.isArray(rawEpisodes)) {
+      for (const item of rawEpisodes) {
+        if (!item) continue;
+        const num = parseInt(item.episode_number || item.number, 10);
+        if (isNaN(num) || num <= 0) continue;
+
+        const srcObj = (item.source_url && typeof item.source_url === 'object') ? item.source_url : null;
+        const cachedObj = cacheMap[String(num)];
+
+        const epUrl = (srcObj ? (srcObj.source_url || srcObj.url) : (typeof item.source_url === 'string' ? item.source_url : '')) || item.url || '';
+        const epTitle = (srcObj ? srcObj.title : null) || item.episode_title || item.title || `${num}. Bölüm`;
+        const streamFromCache = (cachedObj && typeof cachedObj === 'object')
+          ? (cachedObj.videoUrl || cachedObj.m3u8Url || (cachedObj.sibnetId ? `sibnet:${cachedObj.sibnetId}` : ''))
+          : (typeof cachedObj === 'string' ? cachedObj : '');
+        const streamUrl = (srcObj ? (srcObj.stream_url || srcObj.m3u8_url) : '') || item.stream_url || item.m3u8_url || streamFromCache || null;
+        const m3u8Url = (srcObj ? (srcObj.m3u8_url || srcObj.stream_url) : '') || item.m3u8_url || item.stream_url || streamFromCache || null;
+        const fansub = (srcObj ? srcObj.fansub : null) || item.fansub || (cachedObj && typeof cachedObj === 'object' ? cachedObj.fansub : null) || null;
+        const provider = (srcObj ? srcObj.provider : null) || item.provider || (cachedObj && typeof cachedObj === 'object' ? cachedObj.provider : null) || null;
+        const thumbnail = (srcObj ? srcObj.thumbnail : null) || item.thumbnail || null;
+        const releaseDate = (srcObj ? srcObj.release_date : null) || item.release_date || null;
+
+        if (!epUrl && !streamUrl) continue;
+
+        episodes.push({
+          _id: `${doc._id || numId}_${num}`,
+          number: num,
+          episode_number: num,
+          title: epTitle,
+          episode_title: epTitle,
+          url: epUrl,
+          source_url: epUrl,
+          stream_url: streamUrl,
+          m3u8_url: m3u8Url,
+          fansub,
+          provider,
+          thumbnail,
+          release_date: releaseDate,
+          fromDb: true,
+          fromApi: true,
+        });
+      }
+    }
+
+    episodes.sort((a, b) => a.episode_number - b.episode_number);
+
+    return {
+      mongoId: doc._id || null,
+      anilistId: doc.anilist_id || numId,
+      slug: doc.tranimeizle_slug || '',
+      overviewUrl: doc.tranimeizle_url || (doc.tranimeizle_slug ? `https://www.tranimeizle.live/anime/${doc.tranimeizle_slug}` : ''),
+      totalEpisodes: episodes.length,
+      fansubs: Array.isArray(doc.fansubs) ? doc.fansubs : [],
+      episodes,
+      rawDoc: doc,
+    };
+  } catch (err) {
+    console.warn('[fetchAnimeCacheFromDb] Lookup error:', err.message);
+    return null;
+  }
+}
+
+/**
+ * Checks Backend MongoDB first for a cached episode stream (m3u8 / watch URL) + fansub.
+ */
+export async function fetchEpisodeStreamFromDb({ anilistId, animeId, episodeNumber }) {
+  const epNum = parseInt(episodeNumber, 10);
+  if (isNaN(epNum) || epNum <= 0) return { found: false };
+
+  try {
+    const numAniId = parseInt(anilistId, 10) || (typeof animeId === 'number' ? animeId : (!/^[a-fA-F0-9]{24}$/.test(String(animeId || '')) ? parseInt(animeId, 10) : 0));
+    if (numAniId > 0) {
+      const dbAnime = await fetchAnimeCacheFromDb(numAniId);
+      if (dbAnime && Array.isArray(dbAnime.episodes)) {
+        const ep = dbAnime.episodes.find(e => e.episode_number === epNum);
+        const cachedStream = ep?.stream_url || ep?.m3u8_url || null;
+        if (cachedStream) {
+          console.log(`💾 [DB Stream HIT] AniList: ${numAniId} | Bölüm: ${epNum} | Fansub: "${ep.fansub || 'Bilinmiyor'}" | Stream: ${cachedStream}`);
+          return {
+            found: true,
+            streamUrl: cachedStream,
+            m3u8Url: ep.m3u8_url || cachedStream,
+            fansub: ep.fansub || null,
+            provider: ep.provider || 'AitrVip',
+            episodeUrl: ep.url || null,
+            mongoId: dbAnime.mongoId,
+            slug: dbAnime.slug,
+            overviewUrl: dbAnime.overviewUrl,
+          };
+        }
+        return {
+          found: false,
+          episodeUrl: ep?.url || null,
+          mongoId: dbAnime.mongoId,
+          slug: dbAnime.slug,
+          overviewUrl: dbAnime.overviewUrl,
+        };
+      }
+    }
+
+    // Fallback if animeId is a Mongo ObjectId
+    if (animeId && /^[a-fA-F0-9]{24}$/.test(String(animeId))) {
+      const res = await fetchEpisodeVideoUrl(animeId, epNum);
+      if (res?.success && res?.videoUrl) {
+        console.log(`💾 [DB Stream HIT] MongoId: ${animeId} | Bölüm: ${epNum} | Fansub: "${res.fansub || 'Bilinmiyor'}" | Stream: ${res.videoUrl}`);
+        return {
+          found: true,
+          streamUrl: res.videoUrl,
+          m3u8Url: res.videoUrl,
+          fansub: res.fansub || null,
+          provider: 'AitrVip',
+          episodeUrl: null,
+          mongoId: animeId,
+        };
+      }
+      if (res?.episodeUrl) {
+        return { found: false, episodeUrl: res.episodeUrl, mongoId: animeId };
+      }
+    }
+  } catch (err) {
+    console.warn('[fetchEpisodeStreamFromDb] Error:', err.message);
+  }
+
+  return { found: false };
+}
+
+/**
+ * Saves a resolved episode stream (m3u8 / watch URL) + fansub into Backend MongoDB via /animes/cache-sync.
+ */
+export async function saveEpisodeStreamToDb({
+  anilistId,
+  animeId,
+  animeTitle,
+  titleRomaji,
+  titleEnglish,
+  tranimeizleSlug,
+  tranimeizleUrl,
+  episodeNumber,
+  episodeTitle,
+  episodeUrl,
+  streamUrl,
+  m3u8Url,
+  fansub,
+  provider,
+  thumbnail,
+  releaseDate,
+}) {
+  const epNum = parseInt(episodeNumber, 10);
+  if (isNaN(epNum) || epNum <= 0 || !streamUrl) return { success: false };
+
+  const numAniId = parseInt(anilistId, 10) || (typeof animeId === 'number' ? animeId : (!/^[a-fA-F0-9]{24}$/.test(String(animeId || '')) ? parseInt(animeId, 10) : null));
+  const resolvedSlug = tranimeizleSlug
+    || (tranimeizleUrl ? String(tranimeizleUrl).split('/anime/')[1]?.split(/[?#]/)[0] : '')
+    || (numAniId ? `anilist-${numAniId}` : `anime-${Date.now()}`);
+
+  const res = await syncAnimeCacheApi({
+    anilist_id: numAniId || undefined,
+    anime_title: animeTitle || titleEnglish || titleRomaji || 'Bilinmeyen Anime',
+    title_romaji: titleRomaji || undefined,
+    title_english: titleEnglish || undefined,
+    tranimeizle_slug: resolvedSlug,
+    tranimeizle_url: tranimeizleUrl || undefined,
+    fansub: fansub || null,
+    episodes: [
+      {
+        number: epNum,
+        title: episodeTitle || `${epNum}. Bölüm`,
+        url: episodeUrl || '',
+        stream_url: streamUrl,
+        m3u8_url: m3u8Url || streamUrl,
+        fansub: fansub || null,
+        provider: provider || 'AitrVip',
+        thumbnail: thumbnail || null,
+        release_date: releaseDate || null,
+      }
+    ]
+  });
+
+  if (res?.success) {
+    console.log(`💾 [DB Stream Kaydedildi] Anime: "${animeTitle || resolvedSlug}" (AniList: ${numAniId || '-'}) | Bölüm: ${epNum} | Fansub: "${fansub || 'Bilinmiyor'}" | Stream: ${streamUrl}`);
+  }
+  return res;
 }
 
 

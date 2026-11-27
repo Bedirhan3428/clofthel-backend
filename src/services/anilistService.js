@@ -170,8 +170,9 @@ export async function fetchTrendingAnimes(page = 1, perPage = 20) {
   const query = `
     query ($page: Int, $perPage: Int) {
       Page(page: $page, perPage: $perPage) {
-        media(type: ANIME, sort: TRENDING_DESC, format_not: MUSIC) {
+        media(type: ANIME, sort: TRENDING_DESC, status_in: [RELEASING, FINISHED], format_not: MUSIC) {
           id
+          idMal
           title { romaji english native }
           format
           season
@@ -206,8 +207,9 @@ export async function fetchSeasonalAnimes(season = null, year = null, page = 1, 
   const query = `
     query ($season: MediaSeason, $seasonYear: Int, $page: Int, $perPage: Int) {
       Page(page: $page, perPage: $perPage) {
-        media(type: ANIME, season: $season, seasonYear: $seasonYear, sort: POPULARITY_DESC, format_not: MUSIC) {
+        media(type: ANIME, season: $season, seasonYear: $seasonYear, status_in: [RELEASING, FINISHED], sort: POPULARITY_DESC, format_not: MUSIC) {
           id
+          idMal
           title { romaji english native }
           format
           season
@@ -244,8 +246,9 @@ export async function fetchPopularAnimes(page = 1, perPage = 20) {
   const query = `
     query ($page: Int, $perPage: Int) {
       Page(page: $page, perPage: $perPage) {
-        media(type: ANIME, sort: POPULARITY_DESC, format_not: MUSIC) {
+        media(type: ANIME, sort: POPULARITY_DESC, status_in: [RELEASING, FINISHED], format_not: MUSIC) {
           id
+          idMal
           title { romaji english native }
           format
           season
@@ -276,8 +279,9 @@ export async function fetchAnimesByGenre(genre, page = 1, perPage = 20) {
   const query = `
     query ($genre: String, $page: Int, $perPage: Int) {
       Page(page: $page, perPage: $perPage) {
-        media(type: ANIME, genre: $genre, sort: POPULARITY_DESC, format_not: MUSIC) {
+        media(type: ANIME, genre: $genre, status_in: [RELEASING, FINISHED], sort: POPULARITY_DESC, format_not: MUSIC) {
           id
+          idMal
           title { romaji english native }
           format
           season
@@ -339,10 +343,10 @@ export async function searchAnimes(searchQuery, page = 1, perPage = 20) {
     .filter(item => {
       if (!item) return false;
       const fmt = (item.format || '').toUpperCase();
-      // KULLANICI KESİN KURALI: Sadece TV ve MOVIE (Film) kabul edilir. OVA, ONA, SPECIAL, MUSIC, TV_SHORT derhal elenir!
-      if (!['TV', 'MOVIE'].includes(fmt)) return false;
+      // TV, ONA (Netflix/Web dizileri) ve MOVIE (Film) kabul edilir; OVA, SPECIAL, MUSIC, TV_SHORT elenir.
+      if (!['TV', 'ONA', 'MOVIE'].includes(fmt)) return false;
       const titleStr = `${item.title || ''} ${item.title_romaji || ''} ${item.title_english || ''} ${item.title_native || ''}`.toLowerCase();
-      if (/(?:özel|ozel|özet|offline|chibi|omake|picture drama|audio drama|drama cd|side story|tokubetsu|soushuuhen|parody|parodi|petit|puchi|bonus|extras|short anime|kısa anime|kisa anime|\b(?:ova|oad|ona|sp|special|specials|recap)\b)/i.test(titleStr)) {
+      if (/(?:özel|ozel|özet|offline|chibi|omake|picture drama|audio drama|drama cd|side story|tokubetsu|soushuuhen|parody|parodi|petit|puchi|bonus|extras|short anime|kısa anime|kisa anime|\b(?:ova|oad|sp|special|specials|recap)\b)/i.test(titleStr)) {
         return false;
       }
       return true;
@@ -464,8 +468,8 @@ function tokenizeTitle(str) {
 export async function fetchFullSeasonChain(initialMedia) {
   if (!initialMedia) return [];
   const initialFmt = (initialMedia.format || '').toUpperCase();
-  // Filmler ve TV dışındaki özel yapımlar TV sezon zinciri oluşturmaz
-  if (['MOVIE', 'SPECIAL', 'OVA', 'ONA', 'MUSIC', 'TV_SHORT'].includes(initialFmt)) {
+  // Filmler ve özel yapımlar sezon zinciri oluşturmaz; TV ve ONA dizileri desteklenir
+  if (['MOVIE', 'SPECIAL', 'OVA', 'MUSIC', 'TV_SHORT'].includes(initialFmt)) {
     return [];
   }
 
@@ -492,16 +496,16 @@ export async function fetchFullSeasonChain(initialMedia) {
   function isEligibleSeason(node) {
     if (!node || !node.id) return false;
     const fmt = (node.format || '').toUpperCase();
-    if (['SPECIAL', 'OVA', 'ONA', 'MUSIC', 'MOVIE', 'TV_SHORT'].includes(fmt)) return false;
+    if (['SPECIAL', 'OVA', 'MUSIC', 'MOVIE', 'TV_SHORT'].includes(fmt)) return false;
     const titleStr = `${node.title || ''} ${node.title_romaji || ''} ${node.title_english || ''} ${node.orijinal_ad || ''}`.toLowerCase();
 
     const hasExplicitSeason = /\b(\d+)\s*\.?\s*(?:st|nd|rd|th)?\s*(?:sezon|season)\b/i.test(titleStr) ||
                               /\b(?:sezon|season)\s*\d+\b/i.test(titleStr);
     const isExplicitSpecialOrOva = /\b(?:özel\s*bölüm|ozel\s*bolum|special\s*episode)\b/i.test(titleStr) ||
-                                   /\b(?:ova|oad|ona|recap|özet|ozet|offline|chibi|omake)\b/i.test(titleStr);
+                                   /\b(?:ova|oad|recap|özet|ozet|offline|chibi|omake)\b/i.test(titleStr);
 
     if (isExplicitSpecialOrOva) return false;
-    if (!hasExplicitSeason && /(?:özel|ozel|özet|\b(?:ova|oad|ona|sp|special|specials|recap|movie|film|filmi|gekijouban)\b)/i.test(titleStr)) return false;
+    if (!hasExplicitSeason && /(?:özel|ozel|özet|\b(?:ova|oad|sp|special|specials|recap|movie|film|filmi|gekijouban)\b)/i.test(titleStr)) return false;
 
     // Ensure candidate belongs to the same anime franchise
     if (baseFranchiseTokens.length > 0) {
@@ -614,43 +618,21 @@ export async function fetchFullSeasonChain(initialMedia) {
 
     const partNum = isPart4 ? 4 : (isPart3 ? 3 : (isPart2 ? 2 : 1));
 
-    const hasExplicit = explicit > 0 || /\b(\d+)\s*\.?\s*(?:sezon|season)\b/i.test(rawTitle) || /\b(?:season|sezon)\s*\d+\b/i.test(rawTitle);
-    const cleanNamedTitle = (item.title || item.title_romaji || '').trim();
-    const isNamedEntry = !hasExplicit && cleanNamedTitle.length >= 2;
-
-    if (isFinal) {
-      if (partNum > 1) {
-        label = `${sNum}. Sezon (Final) ${partNum}. Kısım`;
-      } else {
-        label = `${sNum}. Sezon (Final)`;
-      }
-    } else if (hasExplicit) {
-      if (partNum > 1) {
-        label = `${sNum}. Sezon ${partNum}. Kısım`;
-      } else {
-        label = `${sNum}. Sezon`;
-      }
-    } else if (isNamedEntry && idx > 0) {
-      // For named seasons like Dragon Ball Z, Dragon Ball Super, Naruto Shippuuden:
-      label = cleanNamedTitle;
-    } else {
-      if (partNum > 1) {
-        label = `${sNum}. Sezon ${partNum}. Kısım`;
-      } else {
-        label = `${sNum}. Sezon`;
-      }
-    }
+    const anilistSeasonName = (item.title_english || item.title_romaji || item.title || item.orijinal_ad || '').trim();
+    label = anilistSeasonName || (partNum > 1 ? `${sNum}. Sezon ${partNum}. Kısım` : `${sNum}. Sezon`);
 
     const sId = String(item.id || item.anilist_id || item._id);
     return {
       _id: sId,
       anilist_id: item.id || item.anilist_id,
+      idMal: item.idMal || item.mal_id || null,
+      mal_id: item.idMal || item.mal_id || null,
       season_number: sNum,
       part_number: partNum,
       is_final: isFinal,
       label: label,
-      season_title: cleanNamedTitle || label,
-      title: item.title || item.orijinal_ad,
+      season_title: anilistSeasonName || label,
+      title: anilistSeasonName || item.title || item.orijinal_ad,
       title_romaji: item.title_romaji || item.title || '',
       title_english: item.title_english || item.title || '',
       category: 'seasons',

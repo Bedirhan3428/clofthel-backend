@@ -3,6 +3,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_BASE_URL } from '../constants/config';
 import { apiFetch, acceptLegalWarningApi } from '../services/api';
 import { registerForPushNotificationsAsync, sendPushTokenToBackend } from '../services/pushNotifications';
+import { syncPlayerPreferencesFromServer } from '../utils/preferences';
+import { clearLocalContinueWatching } from '../services/continueWatchingService';
 
 export const AuthContext = createContext();
 
@@ -44,6 +46,7 @@ export const AuthProvider = ({ children }) => {
         if (data.success && data.user) {
           setUser(data.user);
           setUserToken(token);
+          syncPlayerPreferencesFromServer().catch(() => {});
           
           // Push token kaydet
           const pushToken = await registerForPushNotificationsAsync();
@@ -100,6 +103,10 @@ export const AuthProvider = ({ children }) => {
         await AsyncStorage.setItem('userToken', data.token);
         setUserToken(data.token);
         setUser(data.user);
+        syncPlayerPreferencesFromServer().catch(() => {});
+        registerForPushNotificationsAsync()
+          .then((pushToken) => pushToken && sendPushTokenToBackend(pushToken))
+          .catch(() => {});
         return { success: true };
       } else {
         // Eğer hesap doğrulanmamışsa özel bir cevap dönüyoruz ki LoginScreen VerificationScreen'e yönlendirebilsin
@@ -148,6 +155,10 @@ export const AuthProvider = ({ children }) => {
         await AsyncStorage.setItem('userToken', data.token);
         setUserToken(data.token);
         setUser(data.user);
+        syncPlayerPreferencesFromServer().catch(() => {});
+        registerForPushNotificationsAsync()
+          .then((pushToken) => pushToken && sendPushTokenToBackend(pushToken))
+          .catch(() => {});
         return { success: true };
       } else {
         return { success: false, error: data.error };
@@ -209,6 +220,10 @@ export const AuthProvider = ({ children }) => {
         await AsyncStorage.setItem('userToken', data.token);
         setUserToken(data.token);
         setUser(data.user);
+        syncPlayerPreferencesFromServer().catch(() => {});
+        registerForPushNotificationsAsync()
+          .then((pushToken) => pushToken && sendPushTokenToBackend(pushToken))
+          .catch(() => {});
         return { success: true };
       } else {
         return { success: false, error: data.error };
@@ -231,6 +246,10 @@ export const AuthProvider = ({ children }) => {
         await AsyncStorage.setItem('userToken', data.token);
         setUserToken(data.token);
         setUser(data.user);
+        syncPlayerPreferencesFromServer().catch(() => {});
+        registerForPushNotificationsAsync()
+          .then((pushToken) => pushToken && sendPushTokenToBackend(pushToken))
+          .catch(() => {});
         return { success: true };
       } else {
         return { success: false, error: data.error };
@@ -243,6 +262,7 @@ export const AuthProvider = ({ children }) => {
   const logout = async () => {
     setIsLoading(true);
     await AsyncStorage.removeItem('userToken');
+    await clearLocalContinueWatching();
     setUserToken(null);
     setUser(null);
     setIsLoading(false);

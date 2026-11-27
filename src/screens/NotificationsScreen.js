@@ -60,6 +60,7 @@ export default function NotificationsScreen() {
 
   const renderItem = ({ item }) => {
     const isUnread = !item.isRead;
+    const coverImg = item.anime?.coverImage || item.anime?.cover_image || item.anime?.bannerImage || item.anime?.banner_image;
     return (
       <TouchableOpacity 
         style={[styles.notificationCard, isUnread && styles.unreadCard]}
@@ -67,8 +68,8 @@ export default function NotificationsScreen() {
         onPress={() => handlePress(item)}
       >
         <View style={styles.imageContainer}>
-          {item.anime?.coverImage ? (
-            <Image source={{ uri: item.anime.coverImage }} style={styles.image} contentFit="cover" />
+          {coverImg ? (
+            <Image source={{ uri: coverImg }} style={styles.image} contentFit="cover" />
           ) : (
             <View style={styles.placeholderImage}>
               <Ionicons name="notifications" size={24} color={COLORS.accent} />
@@ -140,7 +141,7 @@ const styles = StyleSheet.create({
   unreadCard: {
     backgroundColor: COLORS.bgElevated,
     borderWidth: 1,
-    borderColor: 'rgba(255, 107, 0, 0.3)',
+    borderColor: 'rgba(244, 63, 94, 0.3)',
   },
   imageContainer: {
     width: 50, height: 70, borderRadius: BORDER_RADIUS.sm, overflow: 'hidden', marginRight: SPACING.md

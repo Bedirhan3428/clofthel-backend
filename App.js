@@ -48,15 +48,17 @@ export default function App() {
   React.useEffect(() => {
     if (
       lastNotificationResponse &&
-      lastNotificationResponse.notification.request.content.data.animeId &&
       lastNotificationResponse.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER
     ) {
-      const animeId = lastNotificationResponse.notification.request.content.data.animeId;
+      const data = lastNotificationResponse.notification.request.content.data || {};
       setTimeout(() => {
-        if (navigationRef.current) {
-          navigationRef.current.navigate('AnimeDetail', { anime: { _id: animeId } });
+        if (!navigationRef.current) return;
+        if (data.animeId) {
+          navigationRef.current.navigate('AnimeDetail', { anime: { _id: data.animeId } });
+        } else if (data.screen === 'Notifications') {
+          navigationRef.current.navigate('Notifications');
         }
-      }, 1000);
+      }, 600);
     }
   }, [lastNotificationResponse]);
 

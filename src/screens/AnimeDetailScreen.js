@@ -20,9 +20,10 @@ import {
   TextInput,
   Platform,
   Share,
+  StatusBar,
 } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import {
@@ -32,7 +33,8 @@ import {
   FONT_WEIGHTS,
   BORDER_RADIUS,
 } from '../constants/theme';
-import { addToHistory, toggleFavorite, getProfileData, toggleAnimeInList, syncAnimeCacheApi } from '../services/api';
+import AnimeTitleLogo from '../components/AnimeTitleLogo';
+import { addToHistory, toggleFavorite, getProfileData, toggleAnimeInList, syncAnimeCacheApi, fetchAnimeCacheFromDb } from '../services/api';
 import { 
   searchTranimeizleMatch, 
   fetchEpisodesForAnime, 
@@ -83,11 +85,13 @@ if (Platform.OS !== 'web') {
 }
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const BANNER_HEIGHT = 320;
-const POSTER_WIDTH = 130;
-const POSTER_HEIGHT = 190;
+const HERO_HEIGHT = 460;
+const STICKY_HEADER_HEIGHT = 56;
+const LOGO_BOX_HEIGHT = 132;
+const INITIAL_LOGO_TOP = HERO_HEIGHT - 178;
 
 export default function AnimeDetailScreen({ route, navigation }) {
+  const insets = useSafeAreaInsets();
   const { showAlert } = useAlert();
   const { user } = useContext(AuthContext);
 
@@ -156,10 +160,12 @@ export default function AnimeDetailScreen({ route, navigation }) {
   const [isFavorite, setIsFavorite] = useState(false);
   const [customLists, setCustomLists] = useState([]);
   const [isListModalVisible, setIsListModalVisible] = useState(false);
+  const [isSeasonModalVisible, setIsSeasonModalVisible] = useState(false);
 
   // Animation and Season Cache
   const useRefValue = useRef(new Animated.Value(0));
   const fadeAnim = useRefValue.current;
+  const scrollY = useRef(new Animated.Value(0)).current;
   const seasonCacheRef = useRef({});
   const episodeMetadataRef = useRef({});
   const allCandidatesRef = useRef([]);
@@ -328,6 +334,10 @@ export default function AnimeDetailScreen({ route, navigation }) {
           episode_number: num,
           episode_title: epTitle,
           url: epUrl.startsWith('http') ? epUrl : `${BASE_URL}${epUrl.startsWith('/') ? '' : '/'}${epUrl}`,
+          stream_url: ep.stream_url || ep.m3u8_url || null,
+          m3u8_url: ep.m3u8_url || ep.stream_url || null,
+          fansub: ep.fansub || null,
+          provider: ep.provider || null,
           thumbnail: finalThumb,
           release_date: releaseDate
         };
@@ -407,7 +417,10 @@ export default function AnimeDetailScreen({ route, navigation }) {
   );
   const nextAiringEpForJs = currentSeasonForJs?.nextAiringEpisode?.episode || currentAnimeDataForJs?.nextAiringEpisode?.episode || null;
   const releaseDateStr = formatReleaseDateTr(currentSeasonForJs || currentAnimeDataForJs);
-  const activeHeartbeatJs = `window.__TARGET_TITLE = ${JSON.stringify(targetTitleForJs)}; window.__TARGET_FRANCHISE = ${JSON.stringify(franchiseTitleForJs)}; window.__IS_NAMED_SEASON = ${isNamedSeasonForJs}; window.__TARGET_DISTINCT_TOKENS = ${JSON.stringify(targetDistinctTokensForJs)}; window.__TARGET_SEASON = ${seasonNumForJs}; window.__TARGET_PART = ${partNumForJs}; window.__TARGET_IS_FINAL = ${isFinalForJs}; window.__TARGET_SEASON_TITLE = ${JSON.stringify(seasonTitleForJs)}; window.__TARGET_TITLE_ROMAJI = ${JSON.stringify(titleRomajiForJs)}; window.__TARGET_TITLE_EN = ${JSON.stringify(titleEnglishForJs)}; window.__TARGET_SYNONYMS = ${JSON.stringify(synonymsForJs)}; window.__TARGET_TOTAL_EPISODES = ${totalEpsForJs}; window.__TARGET_FORMAT = ${JSON.stringify(targetFormatForJs)}; window.__IS_RELEASING = ${isReleasingForJs}; window.__NEXT_AIRING_EP = ${JSON.stringify(nextAiringEpForJs)}; ` + challengeHeartbeatJs;
+  const anilistIdForJs = currentSeasonForJs?.anilist_id || currentSeasonForJs?.node?.id || currentAnimeDataForJs?.anilist_id || currentAnimeDataForJs?.id || 0;
+  const malIdForJs = currentSeasonForJs?.idMal || currentSeasonForJs?.mal_id || currentSeasonForJs?.node?.idMal || currentAnimeDataForJs?.idMal || currentAnimeDataForJs?.mal_id || 0;
+  const yearForJs = currentSeasonForJs?.startDate?.year || currentSeasonForJs?.seasonYear || currentAnimeDataForJs?.startDate?.year || currentAnimeDataForJs?.startYear || currentAnimeDataForJs?.seasonYear || 0;
+  const activeHeartbeatJs = `window.__TARGET_ANILIST_ID = ${parseInt(anilistIdForJs, 10) || 0}; window.__TARGET_MAL_ID = ${parseInt(malIdForJs, 10) || 0}; window.__TARGET_YEAR = ${parseInt(yearForJs, 10) || 0}; window.__TARGET_TITLE = ${JSON.stringify(targetTitleForJs)}; window.__TARGET_FRANCHISE = ${JSON.stringify(franchiseTitleForJs)}; window.__IS_NAMED_SEASON = ${isNamedSeasonForJs}; window.__TARGET_DISTINCT_TOKENS = ${JSON.stringify(targetDistinctTokensForJs)}; window.__TARGET_SEASON = ${seasonNumForJs}; window.__TARGET_PART = ${partNumForJs}; window.__TARGET_IS_FINAL = ${isFinalForJs}; window.__TARGET_SEASON_TITLE = ${JSON.stringify(seasonTitleForJs)}; window.__TARGET_TITLE_ROMAJI = ${JSON.stringify(titleRomajiForJs)}; window.__TARGET_TITLE_EN = ${JSON.stringify(titleEnglishForJs)}; window.__TARGET_SYNONYMS = ${JSON.stringify(synonymsForJs)}; window.__TARGET_TOTAL_EPISODES = ${totalEpsForJs}; window.__TARGET_FORMAT = ${JSON.stringify(targetFormatForJs)}; window.__IS_RELEASING = ${isReleasingForJs}; window.__NEXT_AIRING_EP = ${JSON.stringify(nextAiringEpForJs)}; ` + challengeHeartbeatJs;
 
   // ── Heartbeat Bot Solver & Touch Unblocker (Her 1 sn'de bir WebView'a enjekte edilir) ──
   useEffect(() => {
@@ -547,15 +560,23 @@ export default function AnimeDetailScreen({ route, navigation }) {
   useEffect(() => {
     if (user && activeMongoId) {
       getProfileData().then(data => {
+        const activeStr = String(activeMongoId);
+        const aniIdStr = anime?.anilist_id ? String(anime.anilist_id) : (passedAnime?.anilist_id ? String(passedAnime.anilist_id) : null);
         if (data?.favorites) {
-          setIsFavorite(data.favorites.some(f => (f._id || f) === activeMongoId));
+          setIsFavorite(
+            data.favorites.some(f => {
+              const fid = String(f?._id || f || '');
+              const fAni = f?.anilist_id ? String(f.anilist_id) : null;
+              return fid === activeStr || (fAni && (fAni === activeStr || (aniIdStr && fAni === aniIdStr)));
+            })
+          );
         }
         if (data?.customLists) {
           setCustomLists(data.customLists);
         }
       });
     }
-  }, [user, activeMongoId]);
+  }, [user, activeMongoId, anime?.anilist_id]);
 
   // ── Fetch Details & Episodes ─────────────────────────────────
   // ── Fetch Details from AniList & Immediately trigger Tranimeizle search ──
@@ -822,6 +843,10 @@ export default function AnimeDetailScreen({ route, navigation }) {
         const targetFormat = currentAnimeData?.format || 'TV';
 
         const searchPayload = {
+          anilist_id: currentSeason?.anilist_id || currentSeason?.node?.id || currentAnimeData?.anilist_id || currentAnimeData?.id || null,
+          idMal: currentSeason?.idMal || currentSeason?.mal_id || currentSeason?.node?.idMal || currentAnimeData?.idMal || currentAnimeData?.mal_id || null,
+          startYear: currentSeason?.startDate?.year || currentSeason?.seasonYear || currentAnimeData?.startDate?.year || currentAnimeData?.startYear || currentAnimeData?.seasonYear || null,
+          seasonYear: currentSeason?.seasonYear || currentAnimeData?.seasonYear || null,
           title_romaji: currentSeason?.title_romaji || currentSeason?.node?.title_romaji || currentAnimeData?.title_romaji || currentAnimeData?.titleRomaji || '',
           title_english: currentSeason?.title_english || currentSeason?.node?.title_english || currentAnimeData?.title_english || currentAnimeData?.titleEnglish || '',
           title: currentSeason?.title || currentSeason?.label || currentAnimeData?.title || initialTitle || '',
@@ -909,18 +934,66 @@ export default function AnimeDetailScreen({ route, navigation }) {
 
         if (targetTitle) {
           setSearchQueryInput(targetTitle);
-          addLog(`🚀 Sezon ${seasonNum}${partNum > 1 ? ` (${partNum}. Kısım)` : ''} ("${targetTitle}") için arama yapılıp bölümler getiriliyor...`, 'info');
+          addLog(`🚀 Sezon ${seasonNum}${partNum > 1 ? ` (${partNum}. Kısım)` : ''} ("${targetTitle}") için önce veritabanı kontrol ediliyor...`, 'info');
           if (!cancelled) {
             // AniList bölüm meta verilerinin hızlıca gelmesi için maksimum 500ms bekle (kullanıcıyı asla bekletmez)
             if (metaFetchPromise) {
               await Promise.race([metaFetchPromise, new Promise(r => setTimeout(r, 500))]);
             }
 
+            // ── ADIM 1: ÖNCE BACKEND VERİTABANINA (MongoDB) SOR ──
+            if (activeSeasonAniListId) {
+              const dbCache = await fetchAnimeCacheFromDb(activeSeasonAniListId);
+              const rawStatus = (currentSeason?.status || currentAnimeData?.status || '').toUpperCase();
+              const isOngoing = rawStatus === 'RELEASING' || rawStatus === 'DEVAM EDIYOR' || rawStatus === 'DEVAM EDİYOR';
+              const isOngoingBehind = isOngoing && targetTotal > 0 && (dbCache?.episodes?.length || 0) < targetTotal;
+
+              if (dbCache && dbCache.episodes.length > 0 && !isOngoingBehind) {
+                const effectiveTotal = dbCache.episodes.length;
+                const firstBatch = dbCache.episodes.slice(0, 50);
+                const formattedDbEps = formatAndFilterEpisodes(firstBatch, activeMongoId, effectiveTotal, targetTitle, currentAnimeData?.banner_image || currentAnimeData?.cover_image, targetFormat);
+                if (!cancelled && formattedDbEps.length > 0) {
+                  setEpisodes(formattedDbEps);
+                  setTotalEpisodesCount(effectiveTotal);
+                  setHasMoreEpisodes(effectiveTotal > formattedDbEps.length);
+                  episodePaginationRef.current = {
+                    overviewUrl: dbCache.overviewUrl,
+                    slug: dbCache.slug,
+                    paginationLinks: [],
+                    targetTotal: effectiveTotal,
+                    animeTitle: targetTitle,
+                    targetFormat,
+                    defaultThumb: currentAnimeData?.banner_image || currentAnimeData?.cover_image,
+                    currentLimit: formattedDbEps.length,
+                    rawPool: dbCache.episodes
+                  };
+                  setLoadingEpisodes(false);
+                  addLog(`💾 [DB ÖNBELLEK HIT] ${effectiveTotal} bölüm veritabanından anında yüklendi!`, 'success');
+                  seasonCacheRef.current[activeMongoId] = {
+                    anime: currentAnimeData,
+                    episodes: formattedDbEps,
+                    selectedCandidateUrl: dbCache.overviewUrl,
+                    totalCount: effectiveTotal,
+                    paginationLinks: []
+                  };
+                  return;
+                }
+              } else if (!cancelled) {
+                addLog(isOngoingBehind ? `🔄 [DB GÜNCELLEME] Yeni bölümler çıkmış olabilir, siteden taranıyor...` : `🔍 [DB MISS] Veritabanında yok, siteden taranıyor...`, 'info');
+              }
+            }
+
+            // ── ADIM 2: DB'DE YOKSA SİTEDEN SCRAPE ET VE DB'YE KAYDET ──
             const pipelineRes = await searchAndExtractEpisodes(searchPayload, seasonNum);
             if (pipelineRes.success && pipelineRes.episodes.length > 0) {
-              const effectiveTotal = targetTotal || pipelineRes.episodes.totalCount || pipelineRes.total || pipelineRes.episodes.length;
+              const allRealPool = (Array.isArray(pipelineRes.allEpisodes) && pipelineRes.allEpisodes.length > 0)
+                ? pipelineRes.allEpisodes
+                : pipelineRes.episodes;
+              const effectiveTotal = pipelineRes.fromApi
+                ? (allRealPool.length || pipelineRes.total || pipelineRes.episodes.length)
+                : (targetTotal || pipelineRes.episodes.totalCount || pipelineRes.total || pipelineRes.episodes.length);
               let epsToFormat = pipelineRes.episodes;
-              if (effectiveTotal > epsToFormat.length && epsToFormat.length > 0) {
+              if (!pipelineRes.fromApi && effectiveTotal > epsToFormat.length && epsToFormat.length > 0) {
                 epsToFormat = completeMissingEpisodes(epsToFormat, effectiveTotal, targetTitle, currentAnimeData?.banner_image || currentAnimeData?.cover_image, 50);
               } else if (epsToFormat.length > 50) {
                 epsToFormat = epsToFormat.slice(0, 50);
@@ -932,16 +1005,17 @@ export default function AnimeDetailScreen({ route, navigation }) {
                 setHasMoreEpisodes(effectiveTotal > formattedEps.length);
                 episodePaginationRef.current = {
                   overviewUrl: pipelineRes.targetUrl,
+                  slug: pipelineRes.slug || '',
                   paginationLinks: pipelineRes.episodes.paginationLinks || [],
                   targetTotal: effectiveTotal,
                   animeTitle: targetTitle,
                   targetFormat,
                   defaultThumb: currentAnimeData?.banner_image || currentAnimeData?.cover_image,
                   currentLimit: formattedEps.length,
-                  rawPool: pipelineRes.episodes
+                  rawPool: allRealPool
                 };
                 setLoadingEpisodes(false);
-                addLog(`🎉 [BÖLÜMLER LİSTELENDİ] İlk ${formattedEps.length} adet bölüm başarıyla yüklendi!${effectiveTotal > formattedEps.length ? ` (Toplam: ${effectiveTotal})` : ''}`, 'success');
+                addLog(`🎉 [${pipelineRes.verifiedById ? 'NOKTA ATIŞI ANILIST ID' : 'BÖLÜMLER LİSTELENDİ'}] İlk ${formattedEps.length} adet bölüm başarıyla yüklendi!${effectiveTotal > formattedEps.length ? ` (Toplam: ${effectiveTotal})` : ''}`, 'success');
               }
               seasonCacheRef.current[activeMongoId] = {
                 anime: currentAnimeData,
@@ -950,34 +1024,49 @@ export default function AnimeDetailScreen({ route, navigation }) {
                 totalCount: effectiveTotal,
                 paginationLinks: pipelineRes.episodes.paginationLinks || []
               };
-            } else {
-              // HTTP başarısız (Cloudflare veya boş) — WebView Arama Fallback
-              let bestQuery = pipelineRes.bestSearchQuery;
-              if (!bestQuery || /\b(?:2nd|3rd|4th|5th|6th|7th|8th)\s*season\b/i.test(bestQuery)) {
-                const isNamed = !hasExplicitSeasonNumber(currentSeason?.title || currentSeason?.label) && seasonNum > 1;
-                if (isNamed) {
-                  bestQuery = getCleanSearchQuery(currentSeason?.title || currentSeason?.label || targetTitle);
-                } else {
-                  const baseQuery = getCleanSearchQuery(currentAnimeData?.title_romaji || currentAnimeData?.title || targetTitle);
-                  if (isFinal && partNum > 1) {
-                    bestQuery = `${baseQuery} Final Sezon ${partNum}. Kısım`;
-                  } else if (partNum > 1) {
-                    bestQuery = `${baseQuery} ${seasonNum}. Sezon ${partNum}. Kısım`;
-                  } else if (isFinal) {
-                    bestQuery = `${baseQuery} Final Sezon`;
-                  } else if (seasonNum > 1) {
-                    bestQuery = `${baseQuery} ${seasonNum}. Sezon`;
-                  } else {
-                    bestQuery = baseQuery;
-                  }
-                }
+
+              // Arka planda tüm bölüm JSON'unu backend MongoDB'ye kaydet
+              if (activeSeasonAniListId && allRealPool.length > 0) {
+                syncAnimeCacheApi({
+                  anilist_id: activeSeasonAniListId,
+                  anime_title: targetTitle,
+                  title_romaji: searchPayload.title_romaji || undefined,
+                  title_english: searchPayload.title_english || undefined,
+                  tranimeizle_slug: pipelineRes.slug || undefined,
+                  tranimeizle_url: pipelineRes.targetUrl || undefined,
+                  format: targetFormat,
+                  status: currentSeason?.status || currentAnimeData?.status || undefined,
+                  season_year: searchPayload.startYear || searchPayload.seasonYear || undefined,
+                  cover_image: currentAnimeData?.cover_image || currentAnimeData?.coverImage || undefined,
+                  banner_image: currentAnimeData?.banner_image || currentAnimeData?.bannerImage || undefined,
+                  genres: currentAnimeData?.genres || [],
+                  description: currentAnimeData?.description || currentAnimeData?.synopsis || undefined,
+                  episodes: allRealPool.map(e => ({
+                    number: e.number || e.episode_number,
+                    title: e.title || e.episode_title || `${e.number || e.episode_number}. Bölüm`,
+                    url: e.url || '',
+                    thumbnail: e.thumbnail || null,
+                    release_date: e.release_date || null,
+                  })),
+                }).catch(() => {});
               }
-              const searchUrl = `${BASE_URL}/arama/${encodeURIComponent(bestQuery)}`;
-              addLog(`🌐 [WEBVIEW ARAMA] Site içi arama sayfasına gidiliyor: ${searchUrl}`, 'info');
+            } else if (pipelineRes.blocked) {
+              // Sadece gerçek Cloudflare / Bot engeli varsa WebView doğrulama penceresini aç
+              const bestQuery = searchPayload.title_romaji || searchPayload.title_english || pipelineRes.bestSearchQuery || getCleanSearchQuery(targetTitle);
+              const searchUrl = `${BASE_URL}/katalog?q=${encodeURIComponent(bestQuery)}`;
+              addLog(`🛡️ [BOT ENGELİ] Doğrulama için katalog açılıyor: ${searchUrl}`, 'warn');
+              setSearchStatus('blocked');
               setSelectedCandidateUrl(searchUrl);
               setChallengeUrl(searchUrl);
               if (WebView && !cancelled) {
                 setIsChallengeModalVisible(true);
+              }
+            } else {
+              // HTTP API 200 döndü ancak bu anime/sezon sitede henüz yok — WebView modalı açma!
+              addLog(`⚠️ [SİTEDE YOK] "${targetTitle}" için sitede yayınlanmış bölüm bulunamadı.`, 'warn');
+              if (!cancelled) {
+                setEpisodes([]);
+                setLoadingEpisodes(false);
               }
             }
           }
@@ -1107,13 +1196,39 @@ export default function AnimeDetailScreen({ route, navigation }) {
     setActiveMongoId(seasonId);
   }, [activeMongoId, seasons, relatedMoviesOvas]);
 
+  const buildSyncMeta = () => {
+    const activeSeasonObj =
+      (seasons && seasons.find(s => s && (String(s._id) === String(activeMongoId) || String(s.anilist_id) === String(activeMongoId)))) ||
+      (relatedMoviesOvas && relatedMoviesOvas.find(m => m && (String(m._id) === String(activeMongoId) || String(m.anilist_id) === String(activeMongoId)))) ||
+      null;
+    const aniId =
+      activeSeasonObj?.anilist_id ||
+      activeSeasonObj?.node?.id ||
+      anime?.anilist_id ||
+      passedAnime?.anilist_id ||
+      (!/^[a-fA-F0-9]{24}$/.test(String(activeMongoId || '')) ? Number(activeMongoId) || null : null);
+    return {
+      anilistId: aniId,
+      animeTitle: activeSeasonObj?.title || anime?.title_english || anime?.title || passedAnime?.title || initialTitle || 'Anime',
+      title_english: anime?.title_english || activeSeasonObj?.title_english || null,
+      title_romaji: anime?.title_romaji || activeSeasonObj?.title_romaji || null,
+      orijinal_ad: anime?.orijinal_ad || anime?.title_romaji || anime?.title || null,
+      coverImage: activeSeasonObj?.cover_image || anime?.cover_image || anime?.coverImage || passedAnime?.cover_image || passedAnime?.coverImage || null,
+      bannerImage: activeSeasonObj?.banner_image || anime?.banner_image || anime?.bannerImage || passedAnime?.banner_image || passedAnime?.bannerImage || null,
+      format: activeSeasonObj?.format || anime?.format || passedAnime?.format || 'TV',
+      genres: Array.isArray(anime?.genres) ? anime.genres : [],
+      averageScore: anime?.averageScore || anime?.average_score || null,
+      seasonYear: anime?.seasonYear || anime?.season_year || null,
+    };
+  };
+
   const handleToggleFavorite = async () => {
     if (!user) {
       showAlert('Giriş Gerekli', 'Favorilere eklemek için lütfen giriş yapın.');
       return;
     }
     if (!activeMongoId) return;
-    const res = await toggleFavorite(activeMongoId);
+    const res = await toggleFavorite(activeMongoId, buildSyncMeta());
     if (res?.success) {
       setIsFavorite(res.isFavorite);
     }
@@ -1121,7 +1236,7 @@ export default function AnimeDetailScreen({ route, navigation }) {
 
   const handleToggleAnimeInList = async (listId) => {
     if (!activeMongoId) return;
-    const res = await toggleAnimeInList(listId, activeMongoId);
+    const res = await toggleAnimeInList(listId, activeMongoId, buildSyncMeta());
     if (res?.success) {
       setCustomLists(res.customLists);
     }
@@ -1220,6 +1335,7 @@ export default function AnimeDetailScreen({ route, navigation }) {
   const mainTitleEn = (isCurrentSeasonAnime && (anime?.title_english || anime?.title)) || activeSeason?.title || activeSeason?.title_english || anime?.title || anime?.anime_title || initialTitle || 'Loading...';
   const mainTitleJp = (isCurrentSeasonAnime && (anime?.title_romaji || anime?.romajiTitle)) || activeSeason?.title_romaji || anime?.romajiTitle || anime?.orijinal_ad || passedAnime?.orijinal_ad || '';
   const animeType = (isCurrentSeasonAnime && anime?.format) || activeSeason?.format || anime?.format || passedAnime?.format || 'TV';
+  const activeHeroAniListId = activeSeason?.anilist_id || activeSeason?.node?.id || anime?.anilist_id || anime?.id || passedAnime?.anilist_id || passedAnime?.id || null;
   
   // Use passed images as fallback to prevent slow loading flashes
   const bannerImage = (isCurrentSeasonAnime && (anime?.banner_image || anime?.bannerImage)) || activeSeason?.banner_image || anime?.banner_image || anime?.bannerImage || passedAnime?.banner_image || passedAnime?.bannerImage || passedEntry?.banner_image || null;
@@ -1244,38 +1360,56 @@ export default function AnimeDetailScreen({ route, navigation }) {
   // Active Label resolution
   const activeLabel = (activeMongoId && seasons && seasons.find(s => s && (String(s._id) === String(activeMongoId) || String(s.anilist_id) === String(activeMongoId)))?.label) ||
                       (activeMongoId && relatedMoviesOvas && relatedMoviesOvas.find(m => m && (String(m._id) === String(activeMongoId) || String(m.anilist_id) === String(activeMongoId)))?.title) ||
-                      'Sezon 1';
+                      mainTitleEn;
 
-  // ── Render Episode Card ──────────────────────────────────────
-  const renderEpisodeCard = useCallback(({ item }) => {
-    const hasThumb = Boolean(item.thumbnail);
-
+  const navigateToEpisode = useCallback((item) => {
+    if (!item) return;
     const activeSeasonObj = (seasons && seasons.find(s => s && (String(s._id) === String(activeMongoId) || String(s.anilist_id) === String(activeMongoId)))) ||
                             (relatedMoviesOvas && relatedMoviesOvas.find(m => m && (String(m._id) === String(activeMongoId) || String(m.anilist_id) === String(activeMongoId)))) || null;
     const activeAniListId = activeSeasonObj?.anilist_id || activeSeasonObj?.node?.id || anime?.anilist_id || (typeof activeMongoId === 'number' ? activeMongoId : (parseInt(activeMongoId, 10) || null));
     const activeTitle = activeSeasonObj?.title || activeSeasonObj?.label || mainTitleEn;
 
+    if (user) {
+      addToHistory({
+        animeId: activeMongoId,
+        anilistId: activeAniListId,
+        animeTitle: activeTitle,
+        coverImage: coverImage || null,
+        bannerImage: bannerImage || null,
+        episode: item.episode_number,
+        episodeTitle: item.episode_title || `${item.episode_number}. Bölüm`,
+        episodeUrl: item.url || null,
+        streamUrl: item.stream_url || item.m3u8_url || null,
+        fansub: item.fansub || null,
+        currentTime: 0,
+      });
+    }
+    navigation.navigate('Resolve', {
+      animeId: activeMongoId,
+      episodeNumber: item.episode_number,
+      episodeTitle: item.episode_title || `${item.episode_number}. Bölüm`,
+      animeTitle: activeTitle,
+      anilistId: activeAniListId,
+      fansubs: anime?.fansubs || [],
+      episodeUrl: item.url,
+      cachedStreamUrl: item.stream_url || item.m3u8_url || null,
+      cachedFansub: item.fansub || null,
+      tranimeizleSlug: episodePaginationRef.current?.slug || null,
+      tranimeizleUrl: episodePaginationRef.current?.overviewUrl || selectedCandidateUrl || null,
+      episodes: episodes,
+      seasons: seasons,
+      anime: { ...(anime || {}), anilist_id: activeAniListId, title: activeTitle }
+    });
+  }, [activeMongoId, mainTitleEn, navigation, user, episodes, anime, seasons, relatedMoviesOvas, selectedCandidateUrl]);
+
+  // ── Render Episode Row (Clean & Flat) ────────────────────────
+  const renderEpisodeCard = useCallback(({ item }) => {
+    const hasThumb = Boolean(item.thumbnail);
     return (
       <TouchableOpacity
         style={styles.episodeCard}
-        activeOpacity={0.8}
-        onPress={() => {
-          if (user) {
-            addToHistory(activeMongoId, item.episode_number);
-          }
-          navigation.navigate('Resolve', {
-            animeId: activeMongoId,
-            episodeNumber: item.episode_number,
-            episodeTitle: item.episode_title || `${item.episode_number}. Bölüm`,
-            animeTitle: activeTitle,
-            anilistId: activeAniListId,
-            fansubs: anime?.fansubs || [],
-            episodeUrl: item.url,
-            episodes: episodes,
-            seasons: seasons,
-            anime: { ...(anime || {}), anilist_id: activeAniListId, title: activeTitle }
-          });
-        }}
+        activeOpacity={0.75}
+        onPress={() => navigateToEpisode(item)}
       >
         {hasThumb ? (
           <View style={styles.episodeThumbnailContainer}>
@@ -1285,9 +1419,8 @@ export default function AnimeDetailScreen({ route, navigation }) {
               contentFit="cover"
               transition={200}
             />
-            <View style={styles.episodeThumbnailOverlay} />
             <View style={styles.episodeThumbNumberBadge}>
-              <Text style={styles.episodeThumbNumberText}>#{item.episode_number}</Text>
+              <Text style={styles.episodeThumbNumberText}>{item.episode_number}</Text>
             </View>
           </View>
         ) : (
@@ -1300,49 +1433,116 @@ export default function AnimeDetailScreen({ route, navigation }) {
           <Text style={styles.episodeTitle} numberOfLines={2}>
             {item.episode_title || `${item.episode_number}. Bölüm`}
           </Text>
-          <View style={styles.episodeDateRow}>
-            <Ionicons
-              name={item.release_date ? "calendar-outline" : "play-circle-outline"}
-              size={12}
-              color={COLORS.accent}
-            />
-            <Text style={styles.episodeDateText}>
-              {item.release_date || (item.source_url ? 'Hazır' : 'HD')}
-            </Text>
-          </View>
+          <Text style={styles.episodeDateText} numberOfLines={1}>
+            {item.release_date || `${item.episode_number}. Bölüm · HD`}
+          </Text>
         </View>
 
-        <View style={styles.episodePlayButton}>
-          <Ionicons name="play" size={16} color={COLORS.accent} />
-        </View>
+        <Ionicons name="play-circle-outline" size={22} color={COLORS.textSecondary} />
       </TouchableOpacity>
     );
-  }, [activeMongoId, mainTitleEn, navigation, user, episodes, anime, seasons]);
+  }, [navigateToEpisode]);
+
+  const heroImage = coverImage || bannerImage;
+  const seasonYear = (isCurrentSeasonAnime && (anime?.seasonYear || anime?.startDate?.year)) || activeSeason?.seasonYear || activeSeason?.startDate?.year || anime?.seasonYear || passedAnime?.seasonYear || null;
+  const metaParts = [];
+  if (seasonYear) metaParts.push(String(seasonYear));
+  if (animeType) metaParts.push(animeType === 'MOVIE' ? 'Film' : animeType);
+  if (genres.length > 0) metaParts.push(genres.slice(0, 3).join(', '));
+
+  // Sticky floating logo/title animation: stays centered & docks cleanly at top on scroll
+  const initialCenterY = INITIAL_LOGO_TOP + LOGO_BOX_HEIGHT / 2;
+  const dockedCenterY = insets.top + STICKY_HEADER_HEIGHT / 2;
+  const stickyScrollRange = Math.max(120, initialCenterY - dockedCenterY);
+
+  const logoTranslateY = scrollY.interpolate({
+    inputRange: [0, stickyScrollRange],
+    outputRange: [0, -(initialCenterY - dockedCenterY)],
+    extrapolate: 'clamp',
+  });
+
+  const logoScale = scrollY.interpolate({
+    inputRange: [0, stickyScrollRange],
+    outputRange: [1, 0.44],
+    extrapolate: 'clamp',
+  });
+
+  const stickyHeaderBgOpacity = scrollY.interpolate({
+    inputRange: [stickyScrollRange * 0.55, stickyScrollRange],
+    outputRange: [0, 1],
+    extrapolate: 'clamp',
+  });
+
+  const onAnimatedScroll = Animated.event(
+    [{ nativeEvent: { contentOffset: { y: scrollY } } }],
+    { useNativeDriver: true, listener: handleScroll }
+  );
 
   return (
-    <SafeAreaView style={styles.screen} edges={['top', 'left', 'right']}>
-      <ScrollView
+    <SafeAreaView style={styles.screen} edges={['left', 'right']}>
+      <StatusBar barStyle="light-content" backgroundColor="transparent" translucent={true} />
+
+      {/* ── Sticky Frosted Top Header Backdrop (Fades in as logo docks) ── */}
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.stickyHeaderBar,
+          {
+            height: insets.top + STICKY_HEADER_HEIGHT,
+            opacity: stickyHeaderBgOpacity,
+          },
+        ]}
+      />
+
+      {/* ── Always-Accessible Back Button ──────────── */}
+      <TouchableOpacity
+        style={[styles.backButton, { top: insets.top + 9 }]}
+        onPress={() => navigation.goBack()}
+        activeOpacity={0.75}
+      >
+        <Ionicons name="chevron-back" size={22} color={COLORS.textPrimary} />
+      </TouchableOpacity>
+
+      {/* ── Sticky Centered Anime Title / Official ClearLogo (Never disappears!) ── */}
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.floatingLogoLayer,
+          {
+            top: INITIAL_LOGO_TOP,
+            height: LOGO_BOX_HEIGHT,
+            transform: [{ translateY: logoTranslateY }, { scale: logoScale }],
+          },
+        ]}
+      >
+        <AnimeTitleLogo
+          anilistId={activeHeroAniListId}
+          title={mainTitleEn}
+          maxWidth={Math.min(SCREEN_WIDTH - 36, 350)}
+          maxHeight={LOGO_BOX_HEIGHT}
+          minVisualHeight={82}
+          align="center"
+          verticalAlign="center"
+          textStyle={styles.mainTitle}
+          numberOfLines={2}
+        />
+      </Animated.View>
+
+      <Animated.ScrollView
         style={styles.scrollView}
         showsVerticalScrollIndicator={false}
         bounces={false}
-        onScroll={handleScroll}
-        scrollEventThrottle={200}
+        onScroll={onAnimatedScroll}
+        scrollEventThrottle={16}
       >
-        {/* ── Banner + Poster Header ──────────────────── */}
+        {/* ── Crisp Full-Bleed Cinematic Hero (No Blur) ── */}
         <View style={styles.bannerContainer}>
-          {bannerImage ? (
+          {heroImage ? (
             <Image
-              source={{ uri: bannerImage }}
+              source={{ uri: heroImage }}
               style={styles.bannerImage}
               contentFit="cover"
-              blurRadius={2}
-            />
-          ) : coverImage ? (
-            <Image
-              source={{ uri: coverImage }}
-              style={styles.bannerImage}
-              contentFit="cover"
-              blurRadius={8}
+              transition={250}
             />
           ) : (
             <View style={[styles.bannerImage, styles.bannerPlaceholder]} />
@@ -1350,223 +1550,142 @@ export default function AnimeDetailScreen({ route, navigation }) {
 
           <LinearGradient
             colors={[
-              'rgba(9, 9, 14, 0.20)',
-              'rgba(9, 9, 14, 0.60)',
-              'rgba(9, 9, 14, 0.95)',
+              'rgba(10, 10, 12, 0.45)',
+              'rgba(10, 10, 12, 0.05)',
+              'rgba(10, 10, 12, 0.62)',
+              'rgba(10, 10, 12, 0.94)',
               COLORS.bgPrimary,
             ]}
-            locations={[0, 0.4, 0.75, 1]}
+            locations={[0, 0.28, 0.60, 0.85, 1]}
             style={styles.bannerGradient}
           />
 
-          {/* Back button */}
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => navigation.goBack()}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="chevron-back" size={24} color={COLORS.textPrimary} />
-          </TouchableOpacity>
-
-          {/* Poster + Title overlay */}
+          {/* Centered Metadata Line right below the floating hero title */}
           <View style={styles.headerOverlay}>
-            <View>
-              {coverImage ? (
-                <Image source={{ uri: coverImage }} style={styles.posterImage} contentFit="cover" />
-              ) : (
-                <View style={[styles.posterImage, styles.posterPlaceholder]}>
-                  <Ionicons name="image-outline" size={40} color={COLORS.textMuted} />
-                </View>
+            <View style={styles.metaLine}>
+              {averageScore > 0 && (
+                <>
+                  <Ionicons name="star" size={12} color={COLORS.accent} />
+                  <Text style={styles.metaScore}>{(averageScore / 10).toFixed(1)}</Text>
+                </>
               )}
-            </View>
-
-            <View style={styles.titleContainer}>
-              <Text style={styles.mainTitle} numberOfLines={3}>{mainTitleEn}</Text>
-              {mainTitleJp && mainTitleJp !== mainTitleEn && (
-                <Text style={styles.jpTitleText} numberOfLines={2}>{mainTitleJp}</Text>
+              {averageScore > 0 && metaParts.length > 0 && (
+                <Text style={styles.metaDot}>·</Text>
               )}
-              <View style={styles.typeBadgeRow}>
-                <View style={styles.typeBadge}>
-                  <Text style={styles.typeBadgeText}>{animeType}</Text>
-                </View>
-                {averageScore && (
-                  <View style={styles.scoreBadge}>
-                    <Ionicons name="star" size={12} color="#FFD700" />
-                    <Text style={styles.scoreText}>{averageScore}%</Text>
-                  </View>
-                )}
-              </View>
+              {metaParts.length > 0 && (
+                <Text style={styles.metaText} numberOfLines={1}>
+                  {metaParts.join(' · ')}
+                </Text>
+              )}
             </View>
           </View>
         </View>
 
-        {/* ── Action Buttons ──────────────────────────── */}
+        {/* ── Primary Action Bar (Watch + Compact Icon Actions) ── */}
         <View style={styles.actionRow}>
-          <TouchableOpacity style={styles.actionButton} onPress={handleToggleFavorite} activeOpacity={0.7}>
-            <Ionicons name={isFavorite ? 'heart' : 'heart-outline'} size={22} color={isFavorite ? COLORS.error : COLORS.textPrimary} />
-            <Text style={styles.actionText}>{isFavorite ? 'Favorilerde' : 'Favorile'}</Text>
+          {!isCurrentSeasonUpcoming && (
+            <TouchableOpacity
+              style={[styles.primaryPlayBtn, episodes.length === 0 && styles.primaryPlayBtnDisabled]}
+              activeOpacity={0.85}
+              disabled={episodes.length === 0}
+              onPress={() => episodes.length > 0 && navigateToEpisode(episodes[0])}
+            >
+              <Ionicons name="play" size={17} color={COLORS.bgPrimary} />
+              <Text style={styles.primaryPlayText}>
+                {loadingEpisodes ? 'Yükleniyor...' : 'İzle'}
+              </Text>
+            </TouchableOpacity>
+          )}
+
+          <TouchableOpacity
+            style={[styles.iconActionBtn, isFavorite && styles.iconActionBtnActive]}
+            onPress={handleToggleFavorite}
+            activeOpacity={0.75}
+          >
+            <Ionicons
+              name={isFavorite ? 'heart' : 'heart-outline'}
+              size={20}
+              color={isFavorite ? COLORS.accent : COLORS.textPrimary}
+            />
           </TouchableOpacity>
 
-          <TouchableOpacity style={styles.actionButton} onPress={() => setIsListModalVisible(true)} activeOpacity={0.7}>
-            <Ionicons name="list-outline" size={22} color={COLORS.textPrimary} />
-            <Text style={styles.actionText}>Listeye Ekle</Text>
+          <TouchableOpacity
+            style={styles.iconActionBtn}
+            onPress={() => setIsListModalVisible(true)}
+            activeOpacity={0.75}
+          >
+            <Ionicons name="add" size={22} color={COLORS.textPrimary} />
           </TouchableOpacity>
         </View>
 
-        {/* ── Description ─────────────────────────────── */}
+        {/* ── Synopsis ────────────────────────────────── */}
         {description && (
           <View style={styles.section}>
             <Text
               style={styles.descriptionText}
-              numberOfLines={showFullDescription ? undefined : 4}
+              numberOfLines={showFullDescription ? undefined : 3}
             >
               {description}
             </Text>
-            {description.length > 200 && (
-              <TouchableOpacity onPress={() => setShowFullDescription(!showFullDescription)}>
+            {description.length > 170 && (
+              <TouchableOpacity
+                onPress={() => setShowFullDescription(!showFullDescription)}
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              >
                 <Text style={styles.showMoreText}>
-                  {showFullDescription ? 'Daha az göster' : 'Devamını oku'}
+                  {showFullDescription ? 'Daha az' : 'Devamı'}
                 </Text>
               </TouchableOpacity>
             )}
           </View>
         )}
 
-        {/* ── Genres ──────────────────────────────────── */}
-        {genres.length > 0 && (
-          <View style={styles.genreRow}>
-            {genres.map((genre, i) => (
-              <View key={i} style={styles.genreChip}>
-                <Text style={styles.genreText}>{genre}</Text>
-              </View>
-            ))}
-          </View>
-        )}
-
-        {/* ── Season Selector ─────────────────────────── */}
-        {seasons && seasons.length > 1 && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Sezonlar</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.pillRow}>
-              {seasons.map((season, index) => {
-                if (!season) return null;
-                const isActive = season._id && (String(season._id) === String(activeMongoId) || String(season.anilist_id) === String(activeMongoId));
-                return (
-                  <TouchableOpacity
-                    key={season._id || index}
-                    style={[styles.pill, isActive && styles.pillActive]}
-                    onPress={() => season._id && handleSeasonSelect(season._id)}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={[styles.pillText, isActive && styles.pillTextActive]}>
-                      {season.label || `Sezon ${season.season_number || index + 1}`}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          </View>
-        )}
-
-        {/* ── Related Movies (Sadece Filmler) ─────────────── */}
-        {relatedMoviesOvas && relatedMoviesOvas.length > 0 && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>İlgili Filmler</Text>
-            <FlatList
-              horizontal
-              data={relatedMoviesOvas}
-              keyExtractor={(item, i) => item?._id || `movie-${i}`}
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.movieListContent}
-              renderItem={({ item }) => {
-                if (!item) return null;
-                const isActive = item._id && (String(item._id) === String(activeMongoId) || String(item.anilist_id) === String(activeMongoId));
-                return (
-                  <TouchableOpacity
-                    style={[styles.movieCard, isActive && styles.movieCardActive]}
-                    onPress={() => item._id && handleSeasonSelect(item._id)}
-                    activeOpacity={0.7}
-                  >
-                    <View style={styles.movieIconContainer}>
-                      <Ionicons name="film-outline" size={24} color={isActive ? COLORS.accent : COLORS.textMuted} />
-                    </View>
-                    <Text style={[styles.movieTitle, isActive && styles.movieTitleActive]} numberOfLines={2}>
-                      {item.title}
-                    </Text>
-                    <View style={[styles.movieFormatBadge, isActive && styles.movieFormatBadgeActive]}>
-                      <Text style={[styles.movieFormatText, isActive && styles.movieFormatTextActive]}>
-                        {item.format}
-                      </Text>
-                    </View>
-                  </TouchableOpacity>
-                );
-              }}
-            />
-          </View>
-        )}
-
-        {/* ── Canlı Bot & Çözücü Günlüğü (Ana Ekran) ── */}
-        {logs.length > 0 && (
-          <View style={[styles.modalLogContainer, { marginHorizontal: SPACING.md, marginBottom: 12, borderRadius: 8, borderWidth: 1, borderColor: '#30363D', overflow: 'hidden' }]}>
-            <TouchableOpacity 
-              style={styles.modalLogHeader} 
-              onPress={() => setIsLogExpanded(prev => !prev)}
-              activeOpacity={0.7}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <View style={[styles.logStatusDot, { backgroundColor: logs.some(l => l.type === 'error') ? '#FF5555' : (logs.some(l => l.type === 'success') ? '#50FA7B' : '#00E5FF') }]} />
-                <Text style={styles.modalLogTitle}>⚡ Canlı Bot Günlüğü ({logs.length})</Text>
-              </View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <TouchableOpacity 
-                  onPress={() => setLogs([])} 
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                >
-                  <Text style={{ color: '#FF79C6', fontSize: 11 }}>Temizle</Text>
-                </TouchableOpacity>
-                <Ionicons name={isLogExpanded ? 'chevron-up' : 'chevron-down'} size={16} color="#00E5FF" />
-              </View>
-            </TouchableOpacity>
-            {isLogExpanded && (
-              <ScrollView 
-                style={styles.modalLogList} 
-                contentContainerStyle={{ padding: 6 }}
-                nestedScrollEnabled={true}
-              >
-                {logs.slice(0, 30).map((logItem) => (
-                  <View key={logItem.id} style={styles.logRow}>
-                    <Text style={styles.logTime}>[{logItem.time}]</Text>
-                    <Text style={[
-                      styles.logText,
-                      logItem.type === 'success' && { color: '#50FA7B' },
-                      logItem.type === 'warn' && { color: '#FFB86C' },
-                      logItem.type === 'error' && { color: '#FF5555' },
-                      logItem.type === 'info' && { color: '#8BE9FD' },
-                    ]}>
-                      {logItem.message}
-                    </Text>
-                  </View>
-                ))}
-              </ScrollView>
-            )}
-          </View>
-        )}
-
-        {/* ── Episodes Grid ───────────────────────────── */}
+        {/* ── Episodes & Clean Season Selector ────────── */}
         <View style={styles.section}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: SPACING.md }}>
-            <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>
-              {activeLabel} — {isCurrentSeasonUpcoming ? 'Yayın Bilgisi' : `Bölümler ${episodes.length > 0 ? `(${episodes.length}${totalEpisodesCount > episodes.length ? ` / ${totalEpisodesCount}` : ''})` : ''}`}
-            </Text>
-            {episodes.length > 0 && (
+          {((seasons && seasons.length > 1) || (relatedMoviesOvas && relatedMoviesOvas.length > 0)) && (() => {
+            const activeSeasonIdx = (seasons || []).findIndex(
+              s => s && (String(s._id) === String(activeMongoId) || String(s.anilist_id) === String(activeMongoId))
+            );
+            const activeMovieObj = (relatedMoviesOvas || []).find(
+              m => m && (String(m._id) === String(activeMongoId) || String(m.anilist_id) === String(activeMongoId))
+            );
+            const isMovieSelected = Boolean(activeMovieObj);
+            const tagLabel = isMovieSelected
+              ? 'Film'
+              : `Sezon ${activeSeasonIdx >= 0 ? activeSeasonIdx + 1 : (activeSeason?.season_number || 1)}`;
+            const selectorTitle = isMovieSelected
+              ? (activeMovieObj.title || activeLabel)
+              : (activeSeason?.label || activeSeason?.title_english || activeSeason?.title_romaji || activeSeason?.title || activeLabel);
+            const totalChoices = (seasons?.length || 0) + (relatedMoviesOvas?.length || 0);
+
+            return (
               <TouchableOpacity
-                onPress={() => setIsJsonModalVisible(true)}
-                style={styles.jsonBadgeBtn}
-                activeOpacity={0.7}
+                style={styles.seasonDropdownBtn}
+                activeOpacity={0.78}
+                onPress={() => setIsSeasonModalVisible(true)}
               >
-                <Ionicons name="code-slash" size={13} color="#00E5FF" />
-                <Text style={styles.jsonBadgeBtnText}>JSON ({episodes.length})</Text>
+                <View style={styles.seasonDropdownTag}>
+                  <Text style={styles.seasonDropdownTagText}>{tagLabel}</Text>
+                </View>
+                <Text style={styles.seasonDropdownTitle} numberOfLines={1}>
+                  {selectorTitle}
+                </Text>
+                <View style={styles.seasonDropdownRight}>
+                  <Text style={styles.seasonDropdownCount}>{totalChoices}</Text>
+                  <Ionicons name="chevron-down" size={16} color={COLORS.textSecondary} />
+                </View>
               </TouchableOpacity>
+            );
+          })()}
+
+          <View style={styles.episodesHeaderRow}>
+            <Text style={styles.sectionTitle}>
+              {isCurrentSeasonUpcoming ? 'Yayın Bilgisi' : 'Bölümler'}
+            </Text>
+            {!isCurrentSeasonUpcoming && episodes.length > 0 && (
+              <Text style={styles.episodesCountText}>
+                {episodes.length}{totalEpisodesCount > episodes.length ? ` / ${totalEpisodesCount}` : ''}
+              </Text>
             )}
           </View>
 
@@ -1680,7 +1799,154 @@ export default function AnimeDetailScreen({ route, navigation }) {
 
         {/* Bottom spacing */}
         <View style={{ height: 40 }} />
-      </ScrollView>
+      </Animated.ScrollView>
+
+      {/* ── Season & Movie Picker Bottom Sheet ───────── */}
+      <Modal
+        visible={isSeasonModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setIsSeasonModalVisible(false)}
+      >
+        <TouchableOpacity
+          style={styles.seasonModalOverlay}
+          activeOpacity={1}
+          onPress={() => setIsSeasonModalVisible(false)}
+        >
+          <TouchableOpacity activeOpacity={1} style={styles.seasonSheet}>
+            <View style={styles.seasonSheetHandle} />
+
+            <View style={styles.seasonSheetHeader}>
+              <Text style={styles.seasonSheetTitle}>Sezon Seç</Text>
+              <TouchableOpacity
+                style={styles.seasonSheetCloseBtn}
+                onPress={() => setIsSeasonModalVisible(false)}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="close" size={18} color={COLORS.textSecondary} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.seasonSheetList}
+            >
+              {(seasons || []).map((season, index) => {
+                if (!season) return null;
+                const isActive = Boolean(
+                  season._id &&
+                  (String(season._id) === String(activeMongoId) ||
+                    String(season.anilist_id) === String(activeMongoId))
+                );
+                const sTitle =
+                  season.label ||
+                  season.title_english ||
+                  season.title_romaji ||
+                  season.title ||
+                  `Sezon ${season.season_number || index + 1}`;
+                const sThumb = season.cover_image || season.coverImage || coverImage;
+                const sYear = season.startDate?.year || season.seasonYear || null;
+                const sEps = season.episodes || season.node?.episodes || null;
+                const metaItems = [`Sezon ${index + 1}`];
+                if (sYear) metaItems.push(String(sYear));
+                if (sEps > 0) metaItems.push(`${sEps} Bölüm`);
+
+                return (
+                  <TouchableOpacity
+                    key={season._id || `season-${index}`}
+                    style={[styles.seasonSheetRow, isActive && styles.seasonSheetRowActive]}
+                    activeOpacity={0.78}
+                    onPress={() => {
+                      setIsSeasonModalVisible(false);
+                      if (season._id && !isActive) {
+                        handleSeasonSelect(season._id);
+                      }
+                    }}
+                  >
+                    {sThumb ? (
+                      <Image source={{ uri: sThumb }} style={styles.seasonSheetThumb} contentFit="cover" />
+                    ) : (
+                      <View style={[styles.seasonSheetThumb, styles.seasonSheetThumbPlaceholder]}>
+                        <Text style={styles.seasonSheetThumbNum}>{index + 1}</Text>
+                      </View>
+                    )}
+
+                    <View style={styles.seasonSheetInfo}>
+                      <Text
+                        style={[styles.seasonSheetName, isActive && styles.seasonSheetNameActive]}
+                        numberOfLines={2}
+                      >
+                        {sTitle}
+                      </Text>
+                      <Text style={styles.seasonSheetMeta} numberOfLines={1}>
+                        {metaItems.join(' · ')}
+                      </Text>
+                    </View>
+
+                    {isActive && (
+                      <Ionicons name="checkmark-circle" size={20} color={COLORS.textPrimary} />
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
+
+              {relatedMoviesOvas && relatedMoviesOvas.length > 0 && (
+                <>
+                  <Text style={styles.seasonSheetGroupLabel}>Filmler</Text>
+                  {relatedMoviesOvas.map((movie, idx) => {
+                    if (!movie) return null;
+                    const isActive = Boolean(
+                      movie._id &&
+                      (String(movie._id) === String(activeMongoId) ||
+                        String(movie.anilist_id) === String(activeMongoId))
+                    );
+                    const mThumb = movie.cover_image || movie.coverImage || coverImage;
+                    const mYear = movie.node?.startDate?.year || movie.node?.seasonYear || null;
+
+                    return (
+                      <TouchableOpacity
+                        key={movie._id || `movie-${idx}`}
+                        style={[styles.seasonSheetRow, isActive && styles.seasonSheetRowActive]}
+                        activeOpacity={0.78}
+                        onPress={() => {
+                          setIsSeasonModalVisible(false);
+                          if (movie._id && !isActive) {
+                            handleSeasonSelect(movie._id);
+                          }
+                        }}
+                      >
+                        {mThumb ? (
+                          <Image source={{ uri: mThumb }} style={styles.seasonSheetThumb} contentFit="cover" />
+                        ) : (
+                          <View style={[styles.seasonSheetThumb, styles.seasonSheetThumbPlaceholder]}>
+                            <Ionicons name="film-outline" size={18} color={COLORS.textMuted} />
+                          </View>
+                        )}
+
+                        <View style={styles.seasonSheetInfo}>
+                          <Text
+                            style={[styles.seasonSheetName, isActive && styles.seasonSheetNameActive]}
+                            numberOfLines={2}
+                          >
+                            {movie.title}
+                          </Text>
+                          <Text style={styles.seasonSheetMeta} numberOfLines={1}>
+                            {mYear ? `Film · ${mYear}` : 'Film'}
+                          </Text>
+                        </View>
+
+                        {isActive && (
+                          <Ionicons name="checkmark-circle" size={20} color={COLORS.textPrimary} />
+                        )}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </>
+              )}
+            </ScrollView>
+          </TouchableOpacity>
+        </TouchableOpacity>
+      </Modal>
 
       {/* ── Custom List Modal ─────────────────────────── */}
       <Modal
@@ -1700,7 +1966,13 @@ export default function AnimeDetailScreen({ route, navigation }) {
               <Text style={styles.modalEmptyText}>Henüz bir liste oluşturmadınız.</Text>
             ) : (
               customLists.map((list) => {
-                const isInList = list.animes?.some(a => (a._id || a) === activeMongoId);
+                const activeStr = String(activeMongoId || '');
+                const aniStr = activeHeroAniListId ? String(activeHeroAniListId) : null;
+                const isInList = list.animes?.some(a => {
+                  const aid = String(a?._id || a || '');
+                  const aAni = a?.anilist_id ? String(a.anilist_id) : null;
+                  return aid === activeStr || (aAni && (aAni === activeStr || (aniStr && aAni === aniStr)));
+                });
                 return (
                   <TouchableOpacity
                     key={list._id}
@@ -1812,8 +2084,8 @@ export default function AnimeDetailScreen({ route, navigation }) {
             <WebView
               ref={webViewRef}
               source={{ uri: challengeUrl || (() => {
-                const ct = getCleanSearchQuery(anime?.title_romaji || anime?.title || initialTitle || 'anime');
-                return `${BASE_URL}/arama/${encodeURIComponent(ct)}`;
+                const ct = anime?.title_romaji || anime?.title_english || getCleanSearchQuery(anime?.title || initialTitle || 'anime');
+                return `${BASE_URL}/katalog?q=${encodeURIComponent(ct)}`;
               })() }}
               style={{ flex: 1 }}
               userAgent="Mozilla/5.0 (Linux; Android 14; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Mobile Safari/537.36"
@@ -1854,9 +2126,12 @@ export default function AnimeDetailScreen({ route, navigation }) {
                     // KESİNLİKLE SPECIAL / OVA ADAYLARINI ELİYORUZ!
                     const currentSeason = (seasons && seasons.find(s => s && String(s._id) === String(activeMongoId))) || (seasons && seasons[0]) || null;
                     const currentAnimeData = anime || passedAnime;
-                    const isTvOrMovie = (!currentAnimeData?.format || currentAnimeData.format === 'TV' || currentAnimeData.format === 'MOVIE');
-                    const validCandidates = data.candidates.filter(c => !isSpecial(c));
-                    const pool = isTvOrMovie ? validCandidates : (validCandidates.length > 0 ? validCandidates : data.candidates);
+                    const isTvOrMovie = (!currentAnimeData?.format || ['TV', 'ONA', 'MOVIE'].includes(String(currentAnimeData.format).toUpperCase()));
+                    // Sadece gerçek tranimeizle /anime/ linklerini kabul et (reklamları ve /takvim linklerini kesinlikle reddet)
+                    const safeOnly = data.candidates.filter(c => c && c.url && /^https?:\/\/[^/]*tranimeizle[^/]*\/anime\/[^/?#]+/i.test(c.url));
+                    const validCandidates = safeOnly.filter(c => !isSpecial(c));
+                    const pool = isTvOrMovie ? validCandidates : (validCandidates.length > 0 ? validCandidates : safeOnly);
+                    if (pool.length === 0) return;
                     data.candidates = pool;
                     addLog(`🔍 WebView arama sonucu: ${data.candidates.length} aday bulundu, ilk sonuca gidiliyor...`, 'info');
                     allCandidatesRef.current = data.candidates;
@@ -1866,6 +2141,9 @@ export default function AnimeDetailScreen({ route, navigation }) {
                     const isFinal = Boolean(currentSeason?.is_final || /(?:final\s*(?:season|sezon)|the\s*final|son\s*sezon|\(final\))/i.test(rawCandidateTargetT));
 
                     const animeMatchingPayload = {
+                      anilist_id: currentSeason?.anilist_id || currentSeason?.node?.id || currentAnimeData?.anilist_id || currentAnimeData?.id || null,
+                      idMal: currentSeason?.idMal || currentSeason?.mal_id || currentSeason?.node?.idMal || currentAnimeData?.idMal || currentAnimeData?.mal_id || null,
+                      startYear: currentSeason?.startDate?.year || currentSeason?.seasonYear || currentAnimeData?.startDate?.year || currentAnimeData?.startYear || currentAnimeData?.seasonYear || null,
                       title_romaji: currentSeason?.title_romaji || currentSeason?.node?.title_romaji || currentAnimeData?.title_romaji || currentAnimeData?.titleRomaji || '',
                       title_english: currentSeason?.title_english || currentSeason?.node?.title_english || currentAnimeData?.title_english || currentAnimeData?.titleEnglish || '',
                       title: currentSeason?.title || currentSeason?.label || currentAnimeData?.title || initialTitle || '',
@@ -1894,8 +2172,7 @@ export default function AnimeDetailScreen({ route, navigation }) {
                       }
                     }
 
-                    const matchedSeasonUrl = matchCandidateForSeason(data.candidates, seasonNum, animeMatchingPayload);
-                    let targetUrl = matchedSeasonUrl;
+                    let targetUrl = (data.verifiedById && data.chosen?.url) ? data.chosen.url : matchCandidateForSeason(data.candidates, seasonNum, animeMatchingPayload);
                     if (!targetUrl && data.chosen && data.targetSeason === seasonNum && (!data.targetPart || data.targetPart === partNum)) {
                       targetUrl = data.chosen.url;
                     }
@@ -1913,13 +2190,17 @@ export default function AnimeDetailScreen({ route, navigation }) {
 
                     if (targetUrl) {
                       const target = targetUrl.startsWith('http') ? targetUrl : `${BASE_URL}${targetUrl.startsWith('/') ? '' : '/'}${targetUrl}`;
+                      if (!/^https?:\/\/[^/]*tranimeizle[^/]*\/anime\/[^/?#]+/i.test(target)) {
+                        addLog(`🚫 Geçersiz/dış yönlendirme engellendi: ${target}`, 'warn');
+                        return;
+                      }
                       addLog(`🎯 [DOĞRU SEZONA GİDİLİYOR] Sezon ${seasonNum}${partNum > 1 ? ` (${partNum}. Kısım)` : ''} ➔ ${target}`, 'info');
                       setSelectedCandidateUrl(target);
                       setChallengeUrl(target);
 
                       // WebView'ı anime detay sayfasına yönlendir — bölümleri oradan çıkarsın!
                       if (webViewRef.current) {
-                        webViewRef.current.injectJavaScript(`if (window.location.pathname.indexOf('/arama') !== -1 || window.location.href.indexOf('/arama') !== -1) { window.location.replace("${target}"); } true;`);
+                        webViewRef.current.injectJavaScript(`if (window.location.pathname.indexOf('/katalog') !== -1 || window.location.pathname.indexOf('/arama') !== -1 || window.location.href.indexOf('/katalog') !== -1 || window.location.href.indexOf('/arama') !== -1) { window.location.replace("${target}"); } true;`);
                       }
                     } else {
                       const retryAttempts = hasRetriedSeasonSearchRef.current[activeMongoId] || 0;
@@ -1930,37 +2211,20 @@ export default function AnimeDetailScreen({ route, navigation }) {
                         let retryQuery = '';
                         const isNamedRetry = !hasExplicitSeasonNumber(currentSeason?.title || currentSeason?.label) && seasonNum > 1;
                         if (retryAttempts === 0) {
-                          if (isNamedRetry) {
-                            retryQuery = getCleanSearchQuery(currentSeason?.title || currentSeason?.label || targetTitleForJs);
-                          } else if (isFinal && partNum > 1) {
-                            retryQuery = `${targetTitleForJs} Final Sezon ${partNum}. Kısım`;
-                          } else if (partNum > 1) {
-                            retryQuery = `${targetTitleForJs} ${seasonNum}. Sezon ${partNum}. Kısım`;
-                          } else if (isFinal) {
-                            retryQuery = `${targetTitleForJs} Final Sezon`;
-                          } else if (seasonNum > 1) {
-                            retryQuery = `${targetTitleForJs} ${seasonNum}. Sezon`;
-                          } else {
-                            retryQuery = targetTitleForJs;
-                          }
+                          retryQuery = titleEnglishForJs || franchiseTitleForJs || targetTitleForJs;
                         } else if (retryAttempts === 1) {
                           if (isNamedRetry) {
                             retryQuery = franchiseTitleForJs || getFranchiseBaseTitle(currentAnimeData?.title_romaji || currentAnimeData?.title || '');
                           } else if (synonymsForJs.length > 0) {
-                            const synClean = getCleanSearchQuery(synonymsForJs[0]);
-                            if (synClean) {
-                              if (seasonNum > 1) {
-                                retryQuery = `${synClean} ${seasonNum}. Sezon`;
-                              } else {
-                                retryQuery = synClean;
-                              }
-                            }
+                            retryQuery = getCleanSearchQuery(synonymsForJs[0]) || franchiseTitleForJs;
+                          } else {
+                            retryQuery = franchiseTitleForJs || targetTitleForJs;
                           }
                         }
 
                         if (retryQuery) {
-                          const retryUrl = `${BASE_URL}/arama/${encodeURIComponent(retryQuery)}`;
-                          addLog(`🔄 [ARAMA YENİLENİYOR] Sezon ${seasonNum}${partNum > 1 ? ` (${partNum}. Kısım)` : ''} için özel arama yapılıyor: ${retryUrl}`, 'info');
+                          const retryUrl = `${BASE_URL}/katalog?q=${encodeURIComponent(retryQuery)}`;
+                          addLog(`🔄 [KATALOG ARAMA YENİLENİYOR] Alternatif arama yapılıyor: ${retryUrl}`, 'info');
                           setSelectedCandidateUrl(retryUrl);
                           setChallengeUrl(retryUrl);
                           webViewRef.current.injectJavaScript(`window.location.replace("${retryUrl}"); true;`);
@@ -1982,9 +2246,10 @@ export default function AnimeDetailScreen({ route, navigation }) {
                     const targetTitle = currentSeason?.title || currentAnimeData?.title_romaji || currentAnimeData?.title || initialTitle || '';
                     const thumb = currentAnimeData?.banner_image || currentAnimeData?.cover_image || '';
                     const targetFormat = currentAnimeData?.format || 'TV';
-                    const effectiveTotal = targetTotal || data.total || data.episodes.length;
+                    const allRealPool = (Array.isArray(data.allEpisodes) && data.allEpisodes.length > 0) ? data.allEpisodes : data.episodes;
+                    const effectiveTotal = data.fromApi ? (allRealPool.length || data.total || data.episodes.length) : (targetTotal || data.total || data.episodes.length);
                     let rawExtracted = data.episodes;
-                    if (effectiveTotal > rawExtracted.length && rawExtracted.length > 0) {
+                    if (!data.fromApi && effectiveTotal > rawExtracted.length && rawExtracted.length > 0) {
                       rawExtracted = completeMissingEpisodes(rawExtracted, effectiveTotal, targetTitle, thumb, 50);
                     } else if (rawExtracted.length > 50) {
                       rawExtracted = rawExtracted.slice(0, 50);
@@ -2021,7 +2286,7 @@ export default function AnimeDetailScreen({ route, navigation }) {
                       targetFormat,
                       defaultThumb: thumb,
                       currentLimit: formatted.length,
-                      rawPool: rawExtracted
+                      rawPool: allRealPool
                     };
                     setLoadingEpisodes(false);
                     setIsChallengeModalVisible(false);
@@ -2032,6 +2297,31 @@ export default function AnimeDetailScreen({ route, navigation }) {
                       totalCount: effectiveTotal
                     };
                     addLog(`✅ [BAŞARILI] İlk ${formatted.length} bölüm listelendi!${effectiveTotal > formatted.length ? ` (Toplam: ${effectiveTotal})` : ''}`, 'success');
+
+                    // WebView üzerinden çıkarılan bölümleri de arka planda MongoDB'ye kaydet
+                    const webAniId = currentSeason?.anilist_id || currentSeason?.node?.id || currentAnimeData?.anilist_id || currentAnimeData?.id || null;
+                    const webOverviewUrl = data.url || challengeUrl || selectedCandidateUrl || '';
+                    if (webAniId && allRealPool.length > 0) {
+                      syncAnimeCacheApi({
+                        anilist_id: webAniId,
+                        anime_title: targetTitle,
+                        title_romaji: currentSeason?.title_romaji || currentAnimeData?.title_romaji || undefined,
+                        title_english: currentSeason?.title_english || currentAnimeData?.title_english || undefined,
+                        tranimeizle_url: webOverviewUrl || undefined,
+                        format: targetFormat,
+                        status: currentSeason?.status || currentAnimeData?.status || undefined,
+                        cover_image: currentAnimeData?.cover_image || currentAnimeData?.coverImage || undefined,
+                        banner_image: currentAnimeData?.banner_image || currentAnimeData?.bannerImage || undefined,
+                        genres: currentAnimeData?.genres || [],
+                        episodes: allRealPool.map(e => ({
+                          number: e.number || e.episode_number,
+                          title: e.title || e.episode_title || `${e.number || e.episode_number}. Bölüm`,
+                          url: e.url || '',
+                          thumbnail: e.thumbnail || null,
+                          release_date: e.release_date || null,
+                        })),
+                      }).catch(() => {});
+                    }
                   } else if (data.type === 'resolved') {
                     addLog('🎉 Doğrulama başarılı!', 'success');
                   }
@@ -2160,266 +2450,325 @@ const styles = StyleSheet.create({
     fontSize: FONT_SIZES.body,
   },
 
-  // ── Banner ──────────────────────────────────────
+  // ── Full-Bleed Crisp Hero ───────────────────────
   bannerContainer: {
-    height: BANNER_HEIGHT + 80,
+    height: HERO_HEIGHT,
     position: 'relative',
   },
   bannerImage: {
     width: SCREEN_WIDTH,
-    height: BANNER_HEIGHT,
+    height: HERO_HEIGHT,
     position: 'absolute',
     top: 0,
   },
   bannerPlaceholder: {
-    backgroundColor: COLORS.bgElevated,
+    backgroundColor: COLORS.bgSecondary,
   },
   bannerGradient: {
     position: 'absolute',
     left: 0,
     right: 0,
     top: 0,
-    height: BANNER_HEIGHT + 80,
+    height: HERO_HEIGHT,
+  },
+  stickyHeaderBar: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: 'rgba(10, 10, 12, 0.94)',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.border,
+    zIndex: 20,
+  },
+  floatingLogoLayer: {
+    position: 'absolute',
+    left: 18,
+    right: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 25,
   },
   backButton: {
     position: 'absolute',
     top: SPACING.md,
     left: SPACING.lg,
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(14, 14, 18, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
     alignItems: 'center',
     justifyContent: 'center',
-    zIndex: 10,
+    zIndex: 30,
   },
   headerOverlay: {
     position: 'absolute',
-    bottom: 0,
-    left: SPACING.lg,
-    right: SPACING.lg,
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: SPACING.lg,
-  },
-
-  // ── Poster ──────────────────────────────────────
-  posterImage: {
-    width: POSTER_WIDTH,
-    height: POSTER_HEIGHT,
-    borderRadius: BORDER_RADIUS.md,
-    borderWidth: 2,
-    borderColor: COLORS.bgPrimary,
-  },
-  posterPlaceholder: {
-    backgroundColor: COLORS.bgElevated,
+    bottom: 14,
+    left: SPACING.xl,
+    right: SPACING.xl,
     alignItems: 'center',
-    justifyContent: 'center',
   },
 
-  // ── Title ───────────────────────────────────────
-  titleContainer: {
-    flex: 1,
-    paddingBottom: SPACING.sm,
-  },
+  // ── Big Modern Centered Title & Single-Line Meta ─
   mainTitle: {
     color: COLORS.textPrimary,
-    fontSize: FONT_SIZES.heading,
-    fontWeight: FONT_WEIGHTS.bold,
-    lineHeight: 30,
+    fontSize: 36,
+    fontWeight: FONT_WEIGHTS.heavy,
+    lineHeight: 40,
+    letterSpacing: -0.9,
+    textAlign: 'center',
   },
-  jpTitleText: {
+  metaLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  metaScore: {
+    color: COLORS.textPrimary,
+    fontSize: 13,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  metaDot: {
     color: COLORS.textMuted,
-    fontSize: FONT_SIZES.small,
-    marginTop: 4,
-    fontStyle: 'italic',
+    fontSize: 13,
   },
-  typeBadgeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-    marginTop: SPACING.sm,
-  },
-  typeBadge: {
-    backgroundColor: 'rgba(255, 107, 0, 0.15)',
-    paddingHorizontal: SPACING.md,
-    paddingVertical: 4,
-    borderRadius: BORDER_RADIUS.sm,
-    borderWidth: 0.5,
-    borderColor: 'rgba(255, 107, 0, 0.3)',
-  },
-  typeBadgeText: {
-    color: COLORS.accent,
-    fontSize: FONT_SIZES.small,
-    fontWeight: FONT_WEIGHTS.bold,
-  },
-  scoreBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(255, 215, 0, 0.12)',
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 4,
-    borderRadius: BORDER_RADIUS.sm,
-  },
-  scoreText: {
-    color: '#FFD700',
-    fontSize: FONT_SIZES.small,
-    fontWeight: FONT_WEIGHTS.bold,
+  metaText: {
+    color: COLORS.textSecondary,
+    fontSize: 13,
+    fontWeight: FONT_WEIGHTS.medium,
+    flexShrink: 1,
   },
 
-  // ── Actions ─────────────────────────────────────
+  // ── Action Bar ──────────────────────────────────
   actionRow: {
     flexDirection: 'row',
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.lg,
-    gap: SPACING.md,
+    alignItems: 'center',
+    paddingHorizontal: SPACING.xl,
+    paddingTop: SPACING.sm,
+    paddingBottom: SPACING.lg,
+    gap: 10,
   },
-  actionButton: {
+  primaryPlayBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: SPACING.sm,
+    gap: 8,
+    backgroundColor: COLORS.textPrimary,
+    height: 44,
+    borderRadius: BORDER_RADIUS.pill,
+  },
+  primaryPlayBtnDisabled: {
+    opacity: 0.45,
+  },
+  primaryPlayText: {
+    color: COLORS.bgPrimary,
+    fontSize: 15,
+    fontWeight: FONT_WEIGHTS.bold,
+    letterSpacing: 0.1,
+  },
+  iconActionBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     backgroundColor: COLORS.bgSecondary,
-    paddingVertical: SPACING.md,
-    borderRadius: BORDER_RADIUS.md,
     borderWidth: 1,
     borderColor: COLORS.border,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  actionText: {
-    color: COLORS.textPrimary,
-    fontSize: FONT_SIZES.body,
-    fontWeight: FONT_WEIGHTS.medium,
+  iconActionBtnActive: {
+    backgroundColor: COLORS.accentGlowSubtle,
+    borderColor: COLORS.borderAccent,
   },
 
-  // ── Description ─────────────────────────────────
+  // ── Sections & Synopsis ─────────────────────────
   section: {
-    paddingHorizontal: SPACING.lg,
+    paddingHorizontal: SPACING.xl,
     marginBottom: SPACING.xl,
   },
   sectionTitle: {
     color: COLORS.textPrimary,
-    fontSize: FONT_SIZES.subtitle,
+    fontSize: 17,
     fontWeight: FONT_WEIGHTS.bold,
+    letterSpacing: -0.3,
     marginBottom: SPACING.md,
+  },
+  episodesHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    marginBottom: SPACING.sm,
+  },
+  episodesCountText: {
+    color: COLORS.textMuted,
+    fontSize: 13,
+    fontWeight: FONT_WEIGHTS.semibold,
   },
   descriptionText: {
     color: COLORS.textSecondary,
-    fontSize: FONT_SIZES.body,
-    lineHeight: 22,
+    fontSize: 13.5,
+    lineHeight: 20,
   },
   showMoreText: {
-    color: COLORS.accent,
-    fontSize: FONT_SIZES.body,
+    color: COLORS.textPrimary,
+    fontSize: 13,
     fontWeight: FONT_WEIGHTS.semibold,
-    marginTop: SPACING.sm,
+    marginTop: 6,
   },
 
-  // ── Genres ──────────────────────────────────────
-  genreRow: {
+  // ── Season Dropdown & Bottom Sheet ──────────────
+  seasonDropdownBtn: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    paddingHorizontal: SPACING.lg,
-    gap: SPACING.sm,
-    marginBottom: SPACING.xl,
-  },
-  genreChip: {
-    backgroundColor: COLORS.bgSecondary,
-    paddingHorizontal: SPACING.md,
-    paddingVertical: 6,
-    borderRadius: BORDER_RADIUS.pill,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  genreText: {
-    color: COLORS.textSecondary,
-    fontSize: FONT_SIZES.small,
-    fontWeight: FONT_WEIGHTS.medium,
-  },
-
-  // ── Season Pills ────────────────────────────────
-  pillRow: {
-    gap: SPACING.sm,
-    paddingRight: SPACING.lg,
-  },
-  pill: {
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.sm,
-    borderRadius: BORDER_RADIUS.pill,
-    backgroundColor: COLORS.bgSecondary,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  pillActive: {
-    backgroundColor: 'rgba(255, 107, 0, 0.15)',
-    borderColor: COLORS.accent,
-  },
-  pillText: {
-    color: COLORS.textSecondary,
-    fontSize: FONT_SIZES.body,
-    fontWeight: FONT_WEIGHTS.medium,
-  },
-  pillTextActive: {
-    color: COLORS.accent,
-    fontWeight: FONT_WEIGHTS.bold,
-  },
-
-  // ── Movie Cards ─────────────────────────────────
-  movieListContent: {
-    gap: SPACING.md,
-    paddingRight: SPACING.lg,
-  },
-  movieCard: {
-    width: 140,
+    alignItems: 'center',
     backgroundColor: COLORS.bgSecondary,
     borderRadius: BORDER_RADIUS.md,
-    padding: SPACING.md,
     borderWidth: 1,
     borderColor: COLORS.border,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    marginBottom: SPACING.lg,
+    gap: 10,
+  },
+  seasonDropdownTag: {
+    backgroundColor: COLORS.textPrimary,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  seasonDropdownTagText: {
+    color: COLORS.bgPrimary,
+    fontSize: 11,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  seasonDropdownTitle: {
+    flex: 1,
+    color: COLORS.textPrimary,
+    fontSize: 14,
+    fontWeight: FONT_WEIGHTS.semibold,
+  },
+  seasonDropdownRight: {
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: SPACING.sm,
+    gap: 4,
   },
-  movieCardActive: {
-    borderColor: COLORS.accent,
-    backgroundColor: 'rgba(255, 107, 0, 0.08)',
+  seasonDropdownCount: {
+    color: COLORS.textMuted,
+    fontSize: 12,
+    fontWeight: FONT_WEIGHTS.semibold,
   },
-  movieIconContainer: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+  seasonModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+    justifyContent: 'flex-end',
+  },
+  seasonSheet: {
+    backgroundColor: COLORS.bgSecondary,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderTopWidth: 1,
+    borderColor: COLORS.border,
+    paddingTop: 10,
+    paddingBottom: 28,
+    maxHeight: '72%',
+  },
+  seasonSheetHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    alignSelf: 'center',
+    marginBottom: 14,
+  },
+  seasonSheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: SPACING.xl,
+    marginBottom: 12,
+  },
+  seasonSheetTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 17,
+    fontWeight: FONT_WEIGHTS.bold,
+    letterSpacing: -0.3,
+  },
+  seasonSheetCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  movieTitle: {
-    color: COLORS.textPrimary,
-    fontSize: FONT_SIZES.small,
+  seasonSheetList: {
+    paddingHorizontal: SPACING.lg,
+    paddingBottom: 12,
+    gap: 8,
+  },
+  seasonSheetGroupLabel: {
+    color: COLORS.textMuted,
+    fontSize: 12,
     fontWeight: FONT_WEIGHTS.semibold,
-    textAlign: 'center',
+    marginTop: 10,
+    marginBottom: 2,
+    paddingHorizontal: 4,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
   },
-  movieTitleActive: {
-    color: COLORS.accent,
+  seasonSheetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 9,
+    borderRadius: BORDER_RADIUS.md,
+    backgroundColor: 'rgba(255, 255, 255, 0.02)',
+    borderWidth: 1,
+    borderColor: 'transparent',
+    gap: 12,
   },
-  movieFormatBadge: {
-    backgroundColor: 'rgba(147, 51, 234, 0.15)',
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 2,
-    borderRadius: BORDER_RADIUS.sm,
+  seasonSheetRowActive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.07)',
+    borderColor: 'rgba(255, 255, 255, 0.16)',
   },
-  movieFormatBadgeActive: {
-    backgroundColor: 'rgba(255, 107, 0, 0.15)',
+  seasonSheetThumb: {
+    width: 42,
+    height: 58,
+    borderRadius: 7,
+    backgroundColor: COLORS.bgCard,
   },
-  movieFormatText: {
-    color: '#9333EA',
-    fontSize: 10,
+  seasonSheetThumbPlaceholder: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.bgElevated,
+  },
+  seasonSheetThumbNum: {
+    color: COLORS.textSecondary,
+    fontSize: 15,
     fontWeight: FONT_WEIGHTS.bold,
   },
-  movieFormatTextActive: {
-    color: COLORS.accent,
+  seasonSheetInfo: {
+    flex: 1,
+  },
+  seasonSheetName: {
+    color: COLORS.textSecondary,
+    fontSize: 14,
+    fontWeight: FONT_WEIGHTS.semibold,
+    lineHeight: 19,
+  },
+  seasonSheetNameActive: {
+    color: COLORS.textPrimary,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  seasonSheetMeta: {
+    color: COLORS.textMuted,
+    fontSize: 12,
+    marginTop: 3,
   },
 
-  // ── Episodes ────────────────────────────────────
+  // ── Episodes (Flat Minimalist Rows) ─────────────
   loadingContainer: {
     alignItems: 'center',
     paddingVertical: SPACING.xxxl,
@@ -2441,67 +2790,55 @@ const styles = StyleSheet.create({
   episodeCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: COLORS.bgSecondary,
-    borderRadius: BORDER_RADIUS.md,
-    padding: SPACING.md,
-    marginBottom: SPACING.sm,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    gap: SPACING.md,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.divider,
+    gap: 12,
   },
   episodeThumbnailContainer: {
-    width: 84,
-    height: 54,
-    borderRadius: BORDER_RADIUS.sm,
+    width: 112,
+    height: 64,
+    borderRadius: 9,
     overflow: 'hidden',
-    backgroundColor: '#161B22',
+    backgroundColor: COLORS.bgCard,
     position: 'relative',
-    justifyContent: 'center',
-    alignItems: 'center',
   },
   episodeThumbnail: {
     width: '100%',
     height: '100%',
   },
-  episodeThumbnailOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0, 0, 0, 0.25)',
-  },
   episodeThumbNumberBadge: {
     position: 'absolute',
-    top: 3,
-    left: 4,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 3,
+    bottom: 4,
+    left: 5,
+    backgroundColor: 'rgba(10, 10, 12, 0.78)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
   },
   episodeThumbNumberText: {
-    color: '#FFF',
+    color: COLORS.textPrimary,
     fontSize: 10,
     fontWeight: FONT_WEIGHTS.bold,
   },
-  episodeDateRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 4,
-    gap: 4,
-  },
   episodeDateText: {
-    color: '#8B949E',
-    fontSize: 11,
+    color: COLORS.textMuted,
+    fontSize: 12,
+    marginTop: 3,
   },
   episodeNumberBadge: {
     width: 44,
     height: 44,
-    borderRadius: BORDER_RADIUS.sm,
-    backgroundColor: 'rgba(255, 107, 0, 0.12)',
+    borderRadius: 10,
+    backgroundColor: COLORS.bgSecondary,
+    borderWidth: 1,
+    borderColor: COLORS.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
   episodeNumberText: {
-    color: COLORS.accent,
-    fontSize: FONT_SIZES.subtitle,
+    color: COLORS.textPrimary,
+    fontSize: 15,
     fontWeight: FONT_WEIGHTS.bold,
   },
   episodeInfo: {
@@ -2509,34 +2846,21 @@ const styles = StyleSheet.create({
   },
   episodeTitle: {
     color: COLORS.textPrimary,
-    fontSize: FONT_SIZES.body,
+    fontSize: 14,
     fontWeight: FONT_WEIGHTS.semibold,
-    lineHeight: 18,
-  },
-  episodeMeta: {
-    color: COLORS.textMuted,
-    fontSize: FONT_SIZES.small,
-    marginTop: 2,
-  },
-  episodePlayButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255, 107, 0, 0.12)',
-    alignItems: 'center',
-    justifyContent: 'center',
+    lineHeight: 19,
   },
   loadingMoreBox: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: SPACING.md,
-    backgroundColor: 'rgba(255, 107, 0, 0.08)',
+    backgroundColor: 'rgba(244, 63, 94, 0.08)',
     borderRadius: BORDER_RADIUS.md,
     marginVertical: SPACING.md,
     gap: SPACING.sm,
     borderWidth: 1,
-    borderColor: 'rgba(255, 107, 0, 0.25)',
+    borderColor: 'rgba(244, 63, 94, 0.25)',
   },
   loadingMoreText: {
     color: COLORS.textPrimary,
@@ -2548,12 +2872,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 14,
-    backgroundColor: 'rgba(255, 107, 0, 0.12)',
+    backgroundColor: 'rgba(244, 63, 94, 0.12)',
     borderRadius: BORDER_RADIUS.md,
     marginVertical: SPACING.md,
     gap: SPACING.sm,
     borderWidth: 1,
-    borderColor: 'rgba(255, 107, 0, 0.35)',
+    borderColor: 'rgba(244, 63, 94, 0.35)',
   },
   loadMoreBtnText: {
     color: COLORS.accent,
@@ -2616,8 +2940,8 @@ const styles = StyleSheet.create({
   // ── Fix & Season Management Modal ─────────────────
   fixActionButton: {
     borderWidth: 1,
-    borderColor: 'rgba(255, 107, 0, 0.3)',
-    backgroundColor: 'rgba(255, 107, 0, 0.08)',
+    borderColor: 'rgba(244, 63, 94, 0.3)',
+    backgroundColor: 'rgba(244, 63, 94, 0.08)',
   },
   emptyHealButton: {
     flexDirection: 'row',
@@ -2703,9 +3027,9 @@ const styles = StyleSheet.create({
   fixProgressBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 107, 0, 0.1)',
+    backgroundColor: 'rgba(244, 63, 94, 0.1)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 107, 0, 0.3)',
+    borderColor: 'rgba(244, 63, 94, 0.3)',
     borderRadius: BORDER_RADIUS.md,
     padding: SPACING.md,
     marginVertical: SPACING.sm,
@@ -2761,7 +3085,7 @@ const styles = StyleSheet.create({
     borderRadius: BORDER_RADIUS.md,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: 'rgba(255, 107, 0, 0.4)',
+    borderColor: 'rgba(244, 63, 94, 0.4)',
     marginVertical: SPACING.sm,
   },
   liveBrowserHeader: {
@@ -2905,11 +3229,11 @@ const styles = StyleSheet.create({
   browserTopStatusBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 107, 0, 0.15)',
+    backgroundColor: 'rgba(244, 63, 94, 0.15)',
     paddingHorizontal: SPACING.lg,
     paddingVertical: 8,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 107, 0, 0.3)',
+    borderBottomColor: 'rgba(244, 63, 94, 0.3)',
   },
   browserTopStatusText: {
     color: COLORS.accent,
@@ -3093,7 +3417,7 @@ const styles = StyleSheet.create({
   },
   candidateCardSelected: {
     borderColor: COLORS.accent,
-    backgroundColor: 'rgba(255, 107, 0, 0.08)',
+    backgroundColor: 'rgba(244, 63, 94, 0.08)',
   },
   candidateCardInfo: {
     flex: 1,
@@ -3259,7 +3583,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: 'rgba(255, 107, 0, 0.15)',
+    backgroundColor: 'rgba(244, 63, 94, 0.15)',
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -1,4 +1,4 @@
-import React, { useState, useContext, useEffect } from 'react';
+import React, { useState, useContext, useEffect, useRef, useCallback } from 'react';
 import {
   View,
   Text,
@@ -7,142 +7,177 @@ import {
   StyleSheet,
   ActivityIndicator,
   KeyboardAvoidingView,
-  Platform
+  Platform,
+  StatusBar,
+  Pressable,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { AuthContext } from '../context/AuthContext';
-import { COLORS, SPACING, FONT_SIZES, FONT_WEIGHTS, BORDER_RADIUS, SHADOWS } from '../constants/theme';
-import { useAlert } from '../context/AlertContext';
+import { COLORS, SPACING, FONT_WEIGHTS, BORDER_RADIUS } from '../constants/theme';
 
 export default function VerificationScreen({ route, navigation }) {
   const { verifyEmail, resendCode } = useContext(AuthContext);
-  const { showAlert } = useAlert();
-  const email = route?.params?.email || '';
+  const email = (route?.params?.email || '').trim().toLowerCase();
 
   const [code, setCode] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isResending, setIsResending] = useState(false);
   const [countdown, setCountdown] = useState(0);
+  const otpRef = useRef(null);
 
   useEffect(() => {
-    let timer;
-    if (countdown > 0) {
-      timer = setInterval(() => {
-        setCountdown((prev) => prev - 1);
-      }, 1000);
-    }
+    const t = setTimeout(() => otpRef.current?.focus(), 180);
+    return () => clearTimeout(t);
+  }, []);
+
+  useEffect(() => {
+    if (countdown <= 0) return;
+    const timer = setInterval(() => {
+      setCountdown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
     return () => clearInterval(timer);
   }, [countdown]);
 
-  const handleVerify = async () => {
-    if (!code || code.length !== 6) {
-      showAlert('Hata', 'Lütfen 6 haneli doğrulama kodunu tam girin.');
-      return;
-    }
+  const handleVerify = useCallback(
+    async (overrideCode) => {
+      const targetCode = (overrideCode ?? code).trim();
+      if (targetCode.length !== 6) {
+        setErrorMsg('6 haneli kodu eksiksiz girin.');
+        return;
+      }
 
-    setIsLoading(true);
-    const result = await verifyEmail(email, code);
-    setIsLoading(false);
+      setErrorMsg('');
+      setIsLoading(true);
+      const result = await verifyEmail(email, targetCode);
+      setIsLoading(false);
 
-    if (result.success) {
-      navigation.replace('Home');
-    } else {
-      showAlert('Doğrulama Başarısız', result.error);
+      if (result.success) {
+        navigation.replace('Home');
+      } else {
+        setErrorMsg(result.error || 'Kod doğrulanamadı.');
+      }
+    },
+    [code, email, verifyEmail, navigation]
+  );
+
+  const handleOtpChange = (text) => {
+    const digits = text.replace(/[^0-9]/g, '').slice(0, 6);
+    setCode(digits);
+    if (errorMsg) setErrorMsg('');
+    if (digits.length === 6 && !isLoading) {
+      handleVerify(digits);
     }
   };
 
   const handleResend = async () => {
-    if (countdown > 0) return;
-
+    if (countdown > 0 || isResending) return;
+    setErrorMsg('');
     setIsResending(true);
     const result = await resendCode(email);
     setIsResending(false);
 
     if (result.success) {
-      showAlert('Başarılı', 'Yeni doğrulama kodu gönderildi.');
-      setCountdown(60); // 60 saniye bekleme süresi
+      setCountdown(60);
     } else {
-      showAlert('Hata', result.error);
+      setErrorMsg(result.error || 'Kod tekrar gönderilemedi.');
     }
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      {/* Header Bar */}
-      <View style={styles.headerBar}>
-        <TouchableOpacity style={styles.backButton} onPress={() => navigation.navigate('Login')}>
-          <Ionicons name="arrow-back" size={24} color="#FFF" />
+    <SafeAreaView style={styles.container} edges={['top', 'bottom', 'left', 'right']}>
+      <StatusBar barStyle="light-content" backgroundColor={COLORS.bgPrimary} />
+
+      <View style={styles.topBar}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          onPress={() => (navigation.canGoBack() ? navigation.goBack() : navigation.navigate('Login'))}
+          activeOpacity={0.7}
+        >
+          <Ionicons name="chevron-back" size={22} color={COLORS.textPrimary} />
         </TouchableOpacity>
       </View>
 
-      <KeyboardAvoidingView 
-        style={styles.keyboardView} 
+      <KeyboardAvoidingView
+        style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
-        <View style={styles.content}>
-          <View style={styles.headerContainer}>
-            <View style={styles.iconWrapper}>
-              <Ionicons name="mail-unread-outline" size={48} color={COLORS.accent} />
+        <View style={styles.body}>
+          <Text style={styles.heading}>Doğrulama kodu</Text>
+
+          {!!email && (
+            <View style={styles.emailPill}>
+              <Text style={styles.emailPillText} numberOfLines={1}>
+                {email}
+              </Text>
             </View>
-            <Text style={styles.title}>E-Postanı Doğrula</Text>
-            <Text style={styles.subtitle}>
-              <Text style={{fontWeight: 'bold', color: COLORS.textPrimary}}>{email}</Text> adresine 6 haneli bir doğrulama kodu gönderdik.
-            </Text>
-          </View>
+          )}
 
-          <View style={styles.formContainer}>
-            <View style={styles.inputGroup}>
-              <Text style={styles.label}>Doğrulama Kodu</Text>
-              <View style={styles.inputContainer}>
-                <Ionicons name="keypad-outline" size={20} color={COLORS.textSecondary} style={styles.inputIcon} />
-                <TextInput
-                  style={styles.input}
-                  placeholder="000000"
-                  placeholderTextColor={COLORS.textSecondary}
-                  value={code}
-                  onChangeText={(text) => setCode(text.replace(/[^0-9]/g, '').slice(0, 6))}
-                  keyboardType="number-pad"
-                  maxLength={6}
-                  autoFocus={true}
-                />
-              </View>
+          <Pressable style={styles.otpContainer} onPress={() => otpRef.current?.focus()}>
+            {[0, 1, 2, 3, 4, 5].map((i) => {
+              const char = code[i] || '';
+              const isCurrent = code.length === i || (code.length === 6 && i === 5);
+              return (
+                <View
+                  key={i}
+                  style={[
+                    styles.otpBox,
+                    char ? styles.otpBoxFilled : null,
+                    isCurrent ? styles.otpBoxActive : null,
+                  ]}
+                >
+                  <Text style={styles.otpChar}>{char}</Text>
+                </View>
+              );
+            })}
+            <TextInput
+              ref={otpRef}
+              style={styles.hiddenOtpInput}
+              value={code}
+              onChangeText={handleOtpChange}
+              keyboardType="number-pad"
+              textContentType="oneTimeCode"
+              autoComplete="sms-otp"
+              maxLength={6}
+              caretHidden
+            />
+          </Pressable>
+
+          {!!errorMsg && (
+            <View style={styles.errorRow}>
+              <Ionicons name="alert-circle-outline" size={15} color={COLORS.error} />
+              <Text style={styles.errorText}>{errorMsg}</Text>
             </View>
+          )}
 
-            <TouchableOpacity 
-              style={[styles.verifyButton, (isLoading || code.length !== 6) && styles.verifyButtonDisabled]}
-              onPress={handleVerify}
-              disabled={isLoading || code.length !== 6}
-            >
-              <LinearGradient
-                colors={[COLORS.accent, COLORS.accentDark]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0 }}
-                style={styles.verifyGradient}
-              >
-                {isLoading ? (
-                  <ActivityIndicator color="#FFF" size="small" />
-                ) : (
-                  <Text style={styles.verifyButtonText}>Kodu Doğrula</Text>
-                )}
-              </LinearGradient>
-            </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.primaryBtn, (isLoading || code.length !== 6) && styles.primaryBtnDisabled]}
+            activeOpacity={0.85}
+            onPress={() => handleVerify()}
+            disabled={isLoading || code.length !== 6}
+          >
+            {isLoading ? (
+              <ActivityIndicator color={COLORS.bgPrimary} size="small" />
+            ) : (
+              <Text style={styles.primaryBtnText}>Doğrula</Text>
+            )}
+          </TouchableOpacity>
 
-            <TouchableOpacity 
-              style={styles.resendButton} 
-              onPress={handleResend}
-              disabled={isResending || countdown > 0}
-            >
-              {isResending ? (
-                <ActivityIndicator color={COLORS.accent} size="small" />
-              ) : (
-                <Text style={[styles.resendText, countdown > 0 && styles.resendTextDisabled]}>
-                  {countdown > 0 ? `Tekrar Gönder (${countdown}s)` : 'Kodu Tekrar Gönder'}
-                </Text>
-              )}
-            </TouchableOpacity>
-          </View>
+          <TouchableOpacity
+            style={styles.resendRow}
+            onPress={handleResend}
+            disabled={isResending || countdown > 0}
+            activeOpacity={0.7}
+          >
+            {isResending ? (
+              <ActivityIndicator color={COLORS.textSecondary} size="small" />
+            ) : (
+              <Text style={[styles.resendText, countdown > 0 && styles.resendTextMuted]}>
+                {countdown > 0 ? `Tekrar gönder (${countdown}s)` : 'Kodu tekrar gönder'}
+              </Text>
+            )}
+          </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -154,119 +189,124 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: COLORS.bgPrimary,
   },
-  keyboardView: {
+  flex: {
     flex: 1,
   },
-  headerBar: {
-    height: 56,
-    justifyContent: 'center',
+  topBar: {
     paddingHorizontal: SPACING.lg,
+    paddingVertical: 12,
   },
-  backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
+  backBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: COLORS.bgSecondary,
+    borderWidth: 1,
+    borderColor: COLORS.border,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  content: {
+  body: {
     flex: 1,
-    paddingHorizontal: SPACING.xl,
-    justifyContent: 'center',
+    paddingHorizontal: SPACING.xxl,
+    paddingTop: 40,
   },
-  headerContainer: {
-    alignItems: 'center',
-    marginBottom: 40,
-  },
-  iconWrapper: {
-    width: 90,
-    height: 90,
-    borderRadius: 45,
-    backgroundColor: COLORS.accentGlowSubtle,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: SPACING.lg,
-    ...SHADOWS.glow,
-  },
-  title: {
-    color: '#FFF',
+  heading: {
+    color: COLORS.textPrimary,
     fontSize: 28,
     fontWeight: FONT_WEIGHTS.heavy,
-    marginBottom: SPACING.sm,
-    letterSpacing: -0.5,
+    letterSpacing: -0.6,
+    marginBottom: 12,
   },
-  subtitle: {
-    color: COLORS.textSecondary,
-    fontSize: FONT_SIZES.body,
-    lineHeight: 22,
-    textAlign: 'center',
-    paddingHorizontal: SPACING.md,
-  },
-  formContainer: {
-    marginBottom: 40,
-  },
-  inputGroup: {
-    marginBottom: SPACING.xl,
-  },
-  label: {
-    color: COLORS.textPrimary,
-    fontSize: FONT_SIZES.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    marginBottom: SPACING.sm,
-  },
-  inputContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.bgElevated,
+  emailPill: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: BORDER_RADIUS.pill,
+    backgroundColor: COLORS.bgSecondary,
     borderWidth: 1,
-    borderColor: COLORS.divider,
-    borderRadius: BORDER_RADIUS.lg,
-    paddingHorizontal: SPACING.md,
-    height: 60,
+    borderColor: COLORS.border,
+    marginBottom: 26,
   },
-  inputIcon: {
-    marginRight: SPACING.md,
+  emailPillText: {
+    color: COLORS.textSecondary,
+    fontSize: 13,
+    fontWeight: FONT_WEIGHTS.medium,
   },
-  input: {
+  otpContainer: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 8,
+    position: 'relative',
+  },
+  otpBox: {
     flex: 1,
-    color: '#FFF',
-    fontSize: 24,
-    letterSpacing: 8,
-    fontWeight: FONT_WEIGHTS.bold,
-    height: '100%',
-  },
-  verifyButton: {
-    height: 56,
-    borderRadius: BORDER_RADIUS.lg,
-    overflow: 'hidden',
-    marginBottom: SPACING.xl,
-    ...SHADOWS.glow,
-  },
-  verifyButtonDisabled: {
-    opacity: 0.5,
-  },
-  verifyGradient: {
-    flex: 1,
+    height: 58,
+    borderRadius: BORDER_RADIUS.md,
+    backgroundColor: COLORS.bgSecondary,
+    borderWidth: 1.2,
+    borderColor: COLORS.border,
     justifyContent: 'center',
     alignItems: 'center',
   },
-  verifyButtonText: {
-    color: '#FFF',
-    fontSize: FONT_SIZES.subtitle,
-    fontWeight: FONT_WEIGHTS.bold,
-    letterSpacing: 0.5,
+  otpBoxFilled: {
+    backgroundColor: COLORS.bgCard,
+    borderColor: 'rgba(255, 255, 255, 0.24)',
   },
-  resendButton: {
+  otpBoxActive: {
+    borderColor: COLORS.accent,
+  },
+  otpChar: {
+    color: COLORS.textPrimary,
+    fontSize: 22,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  hiddenOtpInput: {
+    position: 'absolute',
+    width: '100%',
+    height: '100%',
+    opacity: 0.01,
+  },
+  errorRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    padding: SPACING.sm,
+    gap: 6,
+    marginTop: 12,
+  },
+  errorText: {
+    flex: 1,
+    color: COLORS.error,
+    fontSize: 13,
+    fontWeight: FONT_WEIGHTS.medium,
+  },
+  primaryBtn: {
+    height: 54,
+    borderRadius: BORDER_RADIUS.lg,
+    backgroundColor: COLORS.textPrimary,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 24,
+  },
+  primaryBtnDisabled: {
+    opacity: 0.35,
+  },
+  primaryBtnText: {
+    color: COLORS.bgPrimary,
+    fontSize: 15.5,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  resendRow: {
+    alignSelf: 'center',
+    marginTop: 18,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
   },
   resendText: {
-    color: COLORS.accent,
-    fontSize: FONT_SIZES.body,
+    color: COLORS.accentLight,
+    fontSize: 13.5,
     fontWeight: FONT_WEIGHTS.semibold,
   },
-  resendTextDisabled: {
-    color: COLORS.textSecondary,
-  }
+  resendTextMuted: {
+    color: COLORS.textMuted,
+  },
 });

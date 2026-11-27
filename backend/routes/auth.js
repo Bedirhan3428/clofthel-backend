@@ -103,7 +103,7 @@ router.post('/register', registerLimiter, async (req, res) => {
 
     // Email kullanılıyor mu kontrol et
     const existingUser = await User.findOne({ email: normalizedEmail });
-    if (existingUser) {
+    if (existingUser && existingUser.isVerified) {
       return res.status(400).json({ success: false, error: 'Bu e-posta adresi zaten kullanılıyor.' });
     }
 
@@ -111,16 +111,26 @@ router.post('/register', registerLimiter, async (req, res) => {
     const code = generateOTP();
     const expires = new Date(Date.now() + 15 * 60 * 1000); // 15 dakika
 
-    // Kullanıcıyı oluştur (isVerified: false olarak)
-    const user = await User.create({
-      name: trimmedName,
-      email: normalizedEmail,
-      password,
-      avatar: null,
-      verificationCode: code,
-      verificationCodeExpires: expires,
-      hasAcceptedLegal: false
-    });
+    let user;
+    if (existingUser && !existingUser.isVerified) {
+      // Daha önce doğrulanmamış yarım kalmış kayıt varsa bilgileri ve kodu yenile
+      existingUser.name = trimmedName;
+      existingUser.password = password;
+      existingUser.verificationCode = code;
+      existingUser.verificationCodeExpires = expires;
+      user = await existingUser.save();
+    } else {
+      // Kullanıcıyı oluştur (isVerified: false olarak)
+      user = await User.create({
+        name: trimmedName,
+        email: normalizedEmail,
+        password,
+        avatar: null,
+        verificationCode: code,
+        verificationCodeExpires: expires,
+        hasAcceptedLegal: false
+      });
+    }
 
     // E-postayı gönder
     await sendVerificationEmail(normalizedEmail, code);

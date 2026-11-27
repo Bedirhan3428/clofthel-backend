@@ -1,7 +1,7 @@
 const express = require('express');
-const User = require('../models/User');
 const Notification = require('../models/Notification');
 const { protect } = require('../middleware/authMiddleware');
+const { sendPushToUser } = require('../utils/notificationHelper');
 
 const router = express.Router();
 
@@ -16,7 +16,7 @@ router.get('/', protect, async (req, res) => {
       .sort({ createdAt: -1 })
       .skip(skip)
       .limit(limit)
-      .populate('anime', 'title _id coverImage comparable_base_slug');
+      .populate('anime', 'orijinal_ad title_english title_romaji cover_image banner_image anilist_id tranimeizle_slug _id');
 
     const unreadCount = await Notification.countDocuments({ user: req.user._id, isRead: false });
 
@@ -28,6 +28,29 @@ router.get('/', protect, async (req, res) => {
   } catch (error) {
     console.error('Bildirimler getirilirken hata:', error);
     res.status(500).json({ success: false, message: 'Sunucu hatası' });
+  }
+});
+
+// POST /api/notifications/test -> Send a test push + DB notification to the current user
+router.post('/test', protect, async (req, res) => {
+  try {
+    const title = req.body?.title || 'Clofthel';
+    const body = req.body?.body || 'Bildirim sistemi aktif ve sorunsuz çalışıyor.';
+    const { pushedCount, notification } = await sendPushToUser(req.user._id, {
+      title,
+      body,
+      type: 'SYSTEM',
+      data: { screen: 'Notifications', type: 'TEST' },
+    });
+
+    res.status(200).json({
+      success: true,
+      pushedCount,
+      notification,
+    });
+  } catch (error) {
+    console.error('Test bildirimi gönderme hatası:', error);
+    res.status(500).json({ success: false, error: 'Test bildirimi gönderilemedi.' });
   }
 });
 

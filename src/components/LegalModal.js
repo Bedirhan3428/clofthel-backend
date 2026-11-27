@@ -18,7 +18,7 @@ export default function LegalModal({ visible, onAccept }) {
         {/* Ambient Glows */}
         <View style={styles.ambientGlow} pointerEvents="none">
           <LinearGradient
-            colors={['rgba(255, 107, 0, 0.15)', 'transparent']}
+            colors={['rgba(244, 63, 94, 0.15)', 'transparent']}
             style={styles.glowOrange}
           />
         </View>
@@ -27,7 +27,7 @@ export default function LegalModal({ visible, onAccept }) {
           {/* Top Shield Header */}
           <View style={styles.iconCircle}>
             <LinearGradient
-              colors={['rgba(255, 107, 0, 0.2)', 'rgba(255, 107, 0, 0.02)']}
+              colors={['rgba(244, 63, 94, 0.2)', 'rgba(244, 63, 94, 0.02)']}
               style={StyleSheet.absoluteFillObject}
             />
             <Ionicons name="shield-checkmark-sharp" size={36} color={COLORS.accent} />
@@ -147,7 +147,7 @@ const styles = StyleSheet.create({
     padding: SPACING.xl,
     alignItems: 'center',
     borderWidth: 1.5,
-    borderColor: 'rgba(255, 107, 0, 0.25)',
+    borderColor: 'rgba(244, 63, 94, 0.25)',
     ...SHADOWS.glow,
   },
   iconCircle: {
@@ -155,7 +155,7 @@ const styles = StyleSheet.create({
     height: 72,
     borderRadius: 36,
     borderWidth: 1.5,
-    borderColor: 'rgba(255, 107, 0, 0.4)',
+    borderColor: 'rgba(244, 63, 94, 0.4)',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: SPACING.lg,
@@ -202,7 +202,7 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 8,
-    backgroundColor: 'rgba(255, 107, 0, 0.1)',
+    backgroundColor: 'rgba(244, 63, 94, 0.1)',
     alignItems: 'center',
     justifyContent: 'center',
   },

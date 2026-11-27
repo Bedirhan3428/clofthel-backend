@@ -6,24 +6,53 @@ import {
   TouchableOpacity,
   ScrollView,
   Switch,
-  ActivityIndicator
+  ActivityIndicator,
+  StatusBar,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { COLORS, SPACING, FONT_SIZES, FONT_WEIGHTS, BORDER_RADIUS, SHADOWS } from '../constants/theme';
+import { COLORS, SPACING, FONT_WEIGHTS, BORDER_RADIUS } from '../constants/theme';
 import { getPlayerPreferences, savePlayerPreferences, DEFAULT_PREFERENCES } from '../utils/preferences';
+
+const SKIP_INTERVAL_OPTIONS = [5, 10, 15, 30, 85];
+const SPEED_OPTIONS = [0.5, 1.0, 1.25, 1.5, 2.0, 3.0];
+const BUTTON_SIZE_OPTIONS = [
+  { label: 'Küçük', value: 'small' },
+  { label: 'Normal', value: 'medium' },
+  { label: 'Büyük', value: 'large' },
+];
+const ASPECT_MODE_OPTIONS = [
+  { label: 'Orijinal', value: 'contain' },
+  { label: 'Doldur', value: 'cover' },
+];
+const CLARITY_OPTIONS = [
+  { label: 'Kapalı', value: 'off' },
+  { label: 'Performans', value: 'performance' },
+  { label: 'Dengeli', value: 'balanced' },
+  { label: 'AI Native', value: 'ai-native' },
+];
+const AVAILABLE_FANSUBS = [
+  'TRanimeizle',
+  'seicode',
+  'BabaPro Fansub',
+  'TAÇE',
+  'FGL Çeviri',
+  'Anisekai',
+  'Tempura',
+  'Aoi Fansub',
+  'Animeou',
+  'Puzzle',
+];
 
 export default function PlayerSettingsScreen({ navigation }) {
   const [preferences, setPreferences] = useState(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const loadPrefs = async () => {
-      const prefs = await getPlayerPreferences();
+    getPlayerPreferences().then((prefs) => {
       setPreferences(prefs);
       setLoading(false);
-    };
-    loadPrefs();
+    });
   }, []);
 
   const updatePreference = async (key, value) => {
@@ -33,233 +62,286 @@ export default function PlayerSettingsScreen({ navigation }) {
     await savePlayerPreferences(updated);
   };
 
+  const resetDefaults = async () => {
+    setPreferences(DEFAULT_PREFERENCES);
+    await savePlayerPreferences(DEFAULT_PREFERENCES);
+  };
+
   if (loading || !preferences) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+        <StatusBar barStyle="light-content" backgroundColor={COLORS.bgPrimary} />
         <View style={styles.header}>
-          <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
-            <Ionicons name="arrow-back" size={24} color="#FFF" />
+          <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()} activeOpacity={0.7}>
+            <Ionicons name="chevron-back" size={22} color={COLORS.textPrimary} />
           </TouchableOpacity>
           <Text style={styles.headerTitle}>Player Ayarları</Text>
-          <View style={{ width: 40 }} />
+          <View style={{ width: 38 }} />
         </View>
         <View style={styles.loadingContainer}>
-          <ActivityIndicator color={COLORS.accent} size="large" />
+          <ActivityIndicator color={COLORS.textSecondary} size="small" />
         </View>
       </SafeAreaView>
     );
   }
 
-  const skipIntervalOptions = [5, 10, 15, 30, 85];
-  const speedOptions = [0.5, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 5.0];
-  const buttonSizeOptions = [
-    { label: 'Küçük', value: 'small' },
-    { label: 'Normal', value: 'medium' },
-    { label: 'Büyük', value: 'large' }
-  ];
-
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      <StatusBar barStyle="light-content" backgroundColor={COLORS.bgPrimary} />
+
       <View style={styles.header}>
-        <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
-          <Ionicons name="arrow-back" size={24} color="#FFF" />
+        <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()} activeOpacity={0.7}>
+          <Ionicons name="chevron-back" size={22} color={COLORS.textPrimary} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Player Ayarları</Text>
-        <View style={{ width: 40 }} />
+        <View style={{ width: 38 }} />
       </View>
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        
-        {/* Gestures Section */}
-        <Text style={styles.sectionTitle}>Kontroller & Hareketler</Text>
-
-        <View style={styles.settingCard}>
-          <View style={styles.settingRow}>
-            <View style={styles.settingTextWrapper}>
-              <Text style={styles.settingLabel}>Çift Dokunarak Sarma</Text>
-              <Text style={styles.settingDescription}>Ekranın sol/sağ yarısına çift tıklayarak videoyu sarar.</Text>
-            </View>
+        {/* ── Hareketler & Otomasyon ─────────────────── */}
+        <Text style={styles.groupLabel}>Oynatma</Text>
+        <View style={styles.groupCard}>
+          <View style={styles.switchRow}>
+            <Text style={styles.rowTitle}>Çift Dokunarak Sarma</Text>
             <Switch
-              value={preferences.doubleTapEnabled}
+              value={!!preferences.doubleTapEnabled}
               onValueChange={(val) => updatePreference('doubleTapEnabled', val)}
-              trackColor={{ false: COLORS.bgSecondary, true: COLORS.accentGlow }}
-              thumbColor={preferences.doubleTapEnabled ? COLORS.accent : COLORS.textMuted}
+              trackColor={{ false: 'rgba(255,255,255,0.12)', true: COLORS.accent }}
+              thumbColor="#FFFFFF"
             />
           </View>
-        </View>
+          <View style={styles.divider} />
 
-        <View style={styles.settingCard}>
-          <View style={styles.settingRow}>
-            <View style={styles.settingTextWrapper}>
-              <Text style={styles.settingLabel}>Kaydırarak Sarma</Text>
-              <Text style={styles.settingDescription}>Ekranda parmağınızı yatay kaydırarak videoyu sarar.</Text>
-            </View>
+          <View style={styles.switchRow}>
+            <Text style={styles.rowTitle}>Kaydırarak Sarma</Text>
             <Switch
-              value={preferences.swipeSeekEnabled}
+              value={!!preferences.swipeSeekEnabled}
               onValueChange={(val) => updatePreference('swipeSeekEnabled', val)}
-              trackColor={{ false: COLORS.bgSecondary, true: COLORS.accentGlow }}
-              thumbColor={preferences.swipeSeekEnabled ? COLORS.accent : COLORS.textMuted}
+              trackColor={{ false: 'rgba(255,255,255,0.12)', true: COLORS.accent }}
+              thumbColor="#FFFFFF"
             />
           </View>
-        </View>
+          <View style={styles.divider} />
 
-        <View style={styles.settingCard}>
-          <View style={styles.settingRow}>
-            <View style={styles.settingTextWrapper}>
-              <Text style={styles.settingLabel}>Otomatik İntro Atlama</Text>
-              <Text style={styles.settingDescription}>AniSkip ve fansub ofseti ile introlar tespit edildiğinde otomatik geçer.</Text>
-            </View>
+          <View style={styles.switchRow}>
+            <Text style={styles.rowTitle}>Otomatik İntro Atlama</Text>
             <Switch
               value={!!preferences.autoSkipIntro}
               onValueChange={(val) => updatePreference('autoSkipIntro', val)}
-              trackColor={{ false: COLORS.bgSecondary, true: COLORS.accentGlow }}
-              thumbColor={preferences.autoSkipIntro ? COLORS.accent : COLORS.textMuted}
+              trackColor={{ false: 'rgba(255,255,255,0.12)', true: COLORS.accent }}
+              thumbColor="#FFFFFF"
+            />
+          </View>
+          <View style={styles.divider} />
+
+          <View style={styles.switchRow}>
+            <Text style={styles.rowTitle}>Otomatik Sonraki Bölüm</Text>
+            <Switch
+              value={preferences.autoNextEpisode !== false}
+              onValueChange={(val) => updatePreference('autoNextEpisode', val)}
+              trackColor={{ false: 'rgba(255,255,255,0.12)', true: COLORS.accent }}
+              thumbColor="#FFFFFF"
             />
           </View>
         </View>
 
-        {/* Configurations Section */}
-        <Text style={styles.sectionTitle}>Sarma & Boyut Seçenekleri</Text>
-
-        <View style={styles.settingCard}>
-          <Text style={styles.settingLabel}>Sarma Süresi</Text>
-          <Text style={[styles.settingDescription, { marginBottom: SPACING.md }]}>Geri/ileri sarma butonlarının ve çift dokunmanın atlama süresi.</Text>
-          <View style={styles.pillContainer}>
-            {skipIntervalOptions.map((option) => {
-              const isSelected = preferences.skipInterval === option;
-              return (
-                <TouchableOpacity
-                  key={option}
-                  style={[styles.pillButton, isSelected && styles.pillButtonActive]}
-                  onPress={() => updatePreference('skipInterval', option)}
-                >
-                  <Text style={[styles.pillText, isSelected && styles.pillTextActive]}>{option}sn</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-
-        <View style={styles.settingCard}>
-          <Text style={styles.settingLabel}>Buton Boyutu</Text>
-          <Text style={[styles.settingDescription, { marginBottom: SPACING.md }]}>Oynatıcı arayüzündeki kontrol butonlarının büyüklüğü.</Text>
-          <View style={styles.pillContainer}>
-            {buttonSizeOptions.map((option) => {
-              const isSelected = preferences.buttonSize === option.value;
-              return (
-                <TouchableOpacity
-                  key={option.value}
-                  style={[styles.pillButton, isSelected && styles.pillButtonActive]}
-                  onPress={() => updatePreference('buttonSize', option.value)}
-                >
-                  <Text style={[styles.pillText, isSelected && styles.pillTextActive]}>{option.label}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-
-        {/* Video Defaults Section */}
-        <Text style={styles.sectionTitle}>Varsayılan Video Ayarları</Text>
-
-        <View style={styles.settingCard}>
-          <Text style={styles.settingLabel}>Varsayılan Oynatma Hızı</Text>
-          <Text style={[styles.settingDescription, { marginBottom: SPACING.md }]}>Videoların otomatik olarak başlayacağı oynatma hızı.</Text>
-          <View style={styles.pillContainer}>
-            {speedOptions.map((option) => {
-              const isSelected = preferences.defaultSpeed === option;
-              return (
-                <TouchableOpacity
-                  key={option}
-                  style={[styles.pillButton, isSelected && styles.pillButtonActive]}
-                  onPress={() => updatePreference('defaultSpeed', option)}
-                >
-                  <Text style={[styles.pillText, isSelected && styles.pillTextActive]}>{option === 1.0 ? 'Normal' : `${option}x`}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-
-        <View style={styles.settingCard}>
-          <Text style={styles.settingLabel}>Video Netlik / AI Filtre Modu</Text>
-          <Text style={[styles.settingDescription, { marginBottom: SPACING.md }]}>Videoların otomatik olarak başlayacağı netlik/keskinleştirme filtresi düzeyi.</Text>
-          <View style={styles.pillContainer}>
-            {[
-              { label: 'Kapalı', value: 'off' },
-              { label: 'Performans', value: 'performance' },
-              { label: 'Dengeli', value: 'balanced' },
-              { label: 'AI Native', value: 'ai-native' }
-            ].map((option) => {
-              const isSelected = preferences.clarityMode === option.value;
-              return (
-                <TouchableOpacity
-                  key={option.value}
-                  style={[styles.pillButton, isSelected && styles.pillButtonActive]}
-                  onPress={() => updatePreference('clarityMode', option.value)}
-                >
-                  <Text style={[styles.pillText, isSelected && styles.pillTextActive]}>{option.label}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
-
-        {/* Fansub Priority Section */}
-        <Text style={styles.sectionTitle}>Fansub Öncelik Sıralaması</Text>
-        <Text style={[styles.settingDescription, { marginBottom: SPACING.md, paddingHorizontal: 2 }]}>
-          Bölüm açılırken ilk 3 önceliğinize göre fansub aranır ve otomatik seçilir. Hiçbiri yoksa sitedeki varsayılan fansub seçilir.
-        </Text>
-
-        {[0, 1, 2].map((slotIndex) => {
-          const currentPriority = (preferences.fansubPriority && preferences.fansubPriority[slotIndex]) || DEFAULT_PREFERENCES.fansubPriority[slotIndex] || 'TRanimeizle';
-          const availableFansubs = [
-            'TRanimeizle',
-            'seicode',
-            'BabaPro Fansub',
-            'TAÇE',
-            'FGL Çeviri',
-            'Anisekai',
-            'Tempura',
-            'Aoi Fansub',
-            'Animeou',
-            'Puzzle'
-          ];
-
-          return (
-            <View key={slotIndex} style={styles.settingCard}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: SPACING.xs }}>
-                <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: COLORS.accent, justifyContent: 'center', alignItems: 'center', marginRight: 8 }}>
-                  <Text style={{ color: '#FFF', fontSize: 12, fontWeight: 'bold' }}>{slotIndex + 1}</Text>
-                </View>
-                <Text style={styles.settingLabel}>{slotIndex + 1}. Öncelikli Fansub</Text>
-              </View>
-              <Text style={[styles.settingDescription, { marginBottom: SPACING.sm }]}>
-                Seçili: <Text style={{ color: COLORS.accent, fontWeight: 'bold' }}>{currentPriority}</Text>
-              </Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 4 }}>
-                {availableFansubs.map((fs) => {
-                  const isSelected = currentPriority.toLowerCase() === fs.toLowerCase();
-                  return (
-                    <TouchableOpacity
-                      key={fs}
-                      style={[styles.pillButton, isSelected && styles.pillButtonActive]}
-                      onPress={() => {
-                        const newPriority = [...(preferences.fansubPriority || DEFAULT_PREFERENCES.fansubPriority)];
-                        newPriority[slotIndex] = fs;
-                        updatePreference('fansubPriority', newPriority);
-                      }}
-                    >
-                      <Text style={[styles.pillText, isSelected && styles.pillTextActive]}>{fs}</Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
+        {/* ── Kontroller & Görünüm ───────────────────── */}
+        <Text style={styles.groupLabel}>Kontroller & Görünüm</Text>
+        <View style={styles.groupCard}>
+          <View style={styles.optionBlock}>
+            <Text style={styles.rowTitle}>Sarma Süresi</Text>
+            <View style={styles.pillRow}>
+              {SKIP_INTERVAL_OPTIONS.map((opt) => {
+                const active = preferences.skipInterval === opt;
+                return (
+                  <TouchableOpacity
+                    key={opt}
+                    style={[styles.pill, active && styles.pillActive]}
+                    activeOpacity={0.75}
+                    onPress={() => updatePreference('skipInterval', opt)}
+                  >
+                    <Text style={[styles.pillText, active && styles.pillTextActive]}>{opt}sn</Text>
+                  </TouchableOpacity>
+                );
+              })}
             </View>
-          );
-        })}
+          </View>
+          <View style={styles.divider} />
 
-        <View style={{ height: 40 }} />
+          <View style={styles.optionBlock}>
+            <Text style={styles.rowTitle}>Buton Boyutu</Text>
+            <View style={styles.pillRow}>
+              {BUTTON_SIZE_OPTIONS.map((opt) => {
+                const active = preferences.buttonSize === opt.value;
+                return (
+                  <TouchableOpacity
+                    key={opt.value}
+                    style={[styles.pill, active && styles.pillActive]}
+                    activeOpacity={0.75}
+                    onPress={() => updatePreference('buttonSize', opt.value)}
+                  >
+                    <Text style={[styles.pillText, active && styles.pillTextActive]}>{opt.label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+          <View style={styles.divider} />
+
+          <View style={styles.optionBlock}>
+            <Text style={styles.rowTitle}>Varsayılan Ekran Oranı</Text>
+            <View style={styles.pillRow}>
+              {ASPECT_MODE_OPTIONS.map((opt) => {
+                const active = (preferences.defaultAspectMode || 'contain') === opt.value;
+                return (
+                  <TouchableOpacity
+                    key={opt.value}
+                    style={[styles.pill, active && styles.pillActive]}
+                    activeOpacity={0.75}
+                    onPress={() => updatePreference('defaultAspectMode', opt.value)}
+                  >
+                    <Text style={[styles.pillText, active && styles.pillTextActive]}>{opt.label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        </View>
+
+        {/* ── Video & Kalite ─────────────────────────── */}
+        <Text style={styles.groupLabel}>Video</Text>
+        <View style={styles.groupCard}>
+          <View style={styles.optionBlock}>
+            <Text style={styles.rowTitle}>Varsayılan Hız</Text>
+            <View style={styles.pillRow}>
+              {SPEED_OPTIONS.map((opt) => {
+                const active = preferences.defaultSpeed === opt;
+                return (
+                  <TouchableOpacity
+                    key={opt}
+                    style={[styles.pill, active && styles.pillActive]}
+                    activeOpacity={0.75}
+                    onPress={() => updatePreference('defaultSpeed', opt)}
+                  >
+                    <Text style={[styles.pillText, active && styles.pillTextActive]}>
+                      {opt === 1.0 ? '1x' : `${opt}x`}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+          <View style={styles.divider} />
+
+          <View style={styles.optionBlock}>
+            <Text style={styles.rowTitle}>Görüntü Netliği</Text>
+            <View style={styles.pillRow}>
+              {CLARITY_OPTIONS.map((opt) => {
+                const active = preferences.clarityMode === opt.value;
+                return (
+                  <TouchableOpacity
+                    key={opt.value}
+                    style={[styles.pill, active && styles.pillActive]}
+                    activeOpacity={0.75}
+                    onPress={() => updatePreference('clarityMode', opt.value)}
+                  >
+                    <Text style={[styles.pillText, active && styles.pillTextActive]}>{opt.label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        </View>
+
+        {/* ── Fansub Önceliği ────────────────────────── */}
+        <Text style={styles.groupLabel}>Fansub Önceliği</Text>
+        <View style={styles.groupCard}>
+          {(() => {
+            const rawPriority =
+              Array.isArray(preferences.fansubPriority) && preferences.fansubPriority.length > 0
+                ? [...preferences.fansubPriority]
+                : [...DEFAULT_PREFERENCES.fansubPriority];
+            const uniqueSlots = [];
+            for (let i = 0; i < 3; i++) {
+              const candidate = rawPriority[i] || DEFAULT_PREFERENCES.fansubPriority[i];
+              const alreadyUsed = uniqueSlots.some(
+                (u) => u.toLowerCase() === String(candidate || '').toLowerCase()
+              );
+              if (candidate && !alreadyUsed) {
+                uniqueSlots.push(candidate);
+              } else {
+                const fallback =
+                  AVAILABLE_FANSUBS.find(
+                    (f) => !uniqueSlots.some((u) => u.toLowerCase() === f.toLowerCase())
+                  ) || AVAILABLE_FANSUBS[0];
+                uniqueSlots.push(fallback);
+              }
+            }
+
+            const handleSelectFansub = (slotIndex, chosenFs) => {
+              const next = [...uniqueSlots];
+              next[slotIndex] = chosenFs;
+              for (let j = slotIndex + 1; j < 3; j++) {
+                const usedBefore = next.slice(0, j).map((x) => x.toLowerCase());
+                if (usedBefore.includes(next[j].toLowerCase())) {
+                  const replacement = AVAILABLE_FANSUBS.find(
+                    (f) => !usedBefore.includes(f.toLowerCase())
+                  );
+                  if (replacement) next[j] = replacement;
+                }
+              }
+              updatePreference('fansubPriority', next);
+            };
+
+            return [0, 1, 2].map((slotIndex) => {
+              const currentPriority = uniqueSlots[slotIndex];
+              const blockedLower = uniqueSlots
+                .slice(0, slotIndex)
+                .map((x) => x.toLowerCase());
+              const selectableFansubs = AVAILABLE_FANSUBS.filter(
+                (fs) => !blockedLower.includes(fs.toLowerCase())
+              );
+              return (
+                <React.Fragment key={slotIndex}>
+                  {slotIndex > 0 && <View style={styles.divider} />}
+                  <View style={styles.optionBlock}>
+                    <View style={styles.fansubSlotHeader}>
+                      <Text style={styles.rowTitle}>{slotIndex + 1}. Öncelik</Text>
+                      <Text style={styles.fansubSelected}>{currentPriority}</Text>
+                    </View>
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={styles.horizontalPills}
+                    >
+                      {selectableFansubs.map((fs) => {
+                        const active = currentPriority.toLowerCase() === fs.toLowerCase();
+                        return (
+                          <TouchableOpacity
+                            key={fs}
+                            style={[styles.pill, active && styles.pillActive]}
+                            activeOpacity={0.75}
+                            onPress={() => handleSelectFansub(slotIndex, fs)}
+                          >
+                            <Text style={[styles.pillText, active && styles.pillTextActive]}>{fs}</Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </ScrollView>
+                  </View>
+                </React.Fragment>
+              );
+            });
+          })()}
+        </View>
+
+        {/* ── Sıfırla ────────────────────────────────── */}
+        <TouchableOpacity style={styles.resetButton} activeOpacity={0.75} onPress={resetDefaults}>
+          <Ionicons name="refresh-outline" size={16} color={COLORS.textSecondary} />
+          <Text style={styles.resetButtonText}>Varsayılanlara Sıfırla</Text>
+        </TouchableOpacity>
+
+        <View style={{ height: 32 }} />
       </ScrollView>
     </SafeAreaView>
   );
@@ -280,89 +362,124 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.md,
-    borderBottomWidth: 1,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: COLORS.divider,
   },
   backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     backgroundColor: COLORS.bgSecondary,
+    borderWidth: 1,
+    borderColor: COLORS.border,
     justifyContent: 'center',
     alignItems: 'center',
   },
   headerTitle: {
-    color: '#FFF',
-    fontSize: FONT_SIZES.title,
+    color: COLORS.textPrimary,
+    fontSize: 17,
     fontWeight: FONT_WEIGHTS.bold,
+    letterSpacing: -0.3,
   },
   content: {
-    padding: SPACING.lg,
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.md,
   },
-  sectionTitle: {
-    color: COLORS.textSecondary,
-    fontSize: FONT_SIZES.body,
-    fontWeight: FONT_WEIGHTS.bold,
+  groupLabel: {
+    color: COLORS.textMuted,
+    fontSize: 12,
+    fontWeight: FONT_WEIGHTS.semibold,
     textTransform: 'uppercase',
-    letterSpacing: 1,
-    marginTop: SPACING.lg,
-    marginBottom: SPACING.md,
-    paddingLeft: SPACING.sm,
+    letterSpacing: 0.7,
+    marginTop: 14,
+    marginBottom: 8,
+    marginLeft: 4,
   },
-  settingCard: {
-    backgroundColor: COLORS.bgElevated,
+  groupCard: {
+    backgroundColor: COLORS.bgSecondary,
     borderRadius: BORDER_RADIUS.lg,
-    padding: SPACING.lg,
-    marginBottom: SPACING.md,
     borderWidth: 1,
-    borderColor: COLORS.divider,
-    ...SHADOWS.card,
+    borderColor: COLORS.border,
+    overflow: 'hidden',
   },
-  settingRow: {
+  switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
   },
-  settingTextWrapper: {
-    flex: 1,
+  optionBlock: {
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    gap: 10,
   },
-  settingLabel: {
-    color: '#FFF',
-    fontSize: FONT_SIZES.body,
-    fontWeight: FONT_WEIGHTS.bold,
-    marginBottom: 4,
+  rowTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 14,
+    fontWeight: FONT_WEIGHTS.medium,
   },
-  settingDescription: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    lineHeight: 16,
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: COLORS.divider,
+    marginLeft: 14,
   },
-  pillContainer: {
+  pillRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
   },
-  pillButton: {
-    paddingHorizontal: SPACING.md,
-    paddingVertical: SPACING.sm - 2,
-    borderRadius: BORDER_RADIUS.pill,
-    backgroundColor: COLORS.bgSecondary,
-    borderWidth: 1,
-    borderColor: COLORS.divider,
+  horizontalPills: {
+    gap: 8,
+    paddingRight: 8,
   },
-  pillButtonActive: {
-    backgroundColor: COLORS.accentGlowSubtle,
-    borderColor: COLORS.accent,
+  pill: {
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    borderRadius: BORDER_RADIUS.pill,
+    backgroundColor: COLORS.bgCard,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  pillActive: {
+    backgroundColor: COLORS.textPrimary,
+    borderColor: COLORS.textPrimary,
   },
   pillText: {
     color: COLORS.textSecondary,
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: FONT_WEIGHTS.medium,
   },
   pillTextActive: {
-    color: COLORS.accent,
+    color: COLORS.bgPrimary,
     fontWeight: FONT_WEIGHTS.bold,
+  },
+  fansubSlotHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  fansubSelected: {
+    color: COLORS.accentLight,
+    fontSize: 12.5,
+    fontWeight: FONT_WEIGHTS.semibold,
+  },
+  resetButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    marginTop: 20,
+    paddingVertical: 13,
+    borderRadius: BORDER_RADIUS.md,
+    backgroundColor: COLORS.bgSecondary,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  resetButtonText: {
+    color: COLORS.textSecondary,
+    fontSize: 13.5,
+    fontWeight: FONT_WEIGHTS.semibold,
   },
 });

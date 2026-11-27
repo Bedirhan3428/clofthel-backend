@@ -63,9 +63,11 @@ const sendNewEpisodeNotifications = async (animeId, episodeData) => {
             pushMessages.push({
               to: pushToken,
               sound: 'default',
+              channelId: 'default',
+              priority: 'high',
               title: title,
               body: message,
-              data: { animeId: animeId, screen: 'AnimeDetail' },
+              data: { animeId: String(animeId), screen: 'AnimeDetail' },
             });
           }
         });
@@ -99,6 +101,66 @@ const sendNewEpisodeNotifications = async (animeId, episodeData) => {
   }
 };
 
+/**
+ * Sends a push + in-app DB notification to a single user (used for test / system alerts).
+ */
+const sendPushToUser = async (userId, { title, body, data = {}, type = 'SYSTEM', animeId = null }) => {
+  const user = await User.findById(userId).select('_id expoPushTokens');
+  if (!user) return { pushedCount: 0, notification: null };
+
+  const notification = await Notification.create({
+    user: user._id,
+    anime: animeId || null,
+    type,
+    title,
+    message: body,
+    linkData: data,
+    createdAt: new Date(),
+  });
+
+  const validTokens = (user.expoPushTokens || []).filter((t) => Expo.isExpoPushToken(t));
+  let pushedCount = 0;
+  const staleTokens = [];
+
+  if (validTokens.length > 0) {
+    const messages = validTokens.map((pushToken) => ({
+      to: pushToken,
+      sound: 'default',
+      channelId: 'default',
+      priority: 'high',
+      title,
+      body,
+      data: { screen: 'Notifications', ...data },
+    }));
+
+    const chunks = expo.chunkPushNotifications(messages);
+    for (const chunk of chunks) {
+      try {
+        const tickets = await expo.sendPushNotificationsAsync(chunk);
+        tickets.forEach((ticket, idx) => {
+          if (ticket.status === 'ok') {
+            pushedCount += 1;
+          } else if (ticket.details?.error === 'DeviceNotRegistered' && chunk[idx]?.to) {
+            staleTokens.push(chunk[idx].to);
+          }
+        });
+      } catch (err) {
+        console.error('[Expo Push] Error sending single user chunk:', err.message);
+      }
+    }
+
+    if (staleTokens.length > 0) {
+      await User.updateOne(
+        { _id: user._id },
+        { $pull: { expoPushTokens: { $in: staleTokens } } }
+      ).catch(() => {});
+    }
+  }
+
+  return { pushedCount, notification };
+};
+
 module.exports = {
-  sendNewEpisodeNotifications
+  sendNewEpisodeNotifications,
+  sendPushToUser,
 };

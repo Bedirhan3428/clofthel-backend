@@ -2,10 +2,22 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { FaWindows, FaAndroid, FaStar, FaChevronDown, FaTimes, FaRocket, FaCheckCircle, FaGlobe, FaCaretRight, FaExclamationTriangle, FaInstagram, FaSearch, FaHeart, FaEdit, FaCheck, FaTrash } from 'react-icons/fa';
+import {
+  FaAndroid,
+  FaStar,
+  FaTimes,
+  FaSearch,
+  FaHeart,
+  FaEdit,
+  FaCheck,
+  FaTrash,
+  FaDownload,
+  FaArrowRight,
+} from 'react-icons/fa';
 
 interface Anime {
   id: number;
+  _id?: string;
   title: string;
   titleRomaji: string;
   cover: string;
@@ -26,13 +38,40 @@ interface Comment {
   isMine?: boolean;
 }
 
+const APP_VERSION = '1.8.0';
+
 const PATCH_NOTES = [
-  { version: "v1.3.01", date: "12 Temmuz 2026", text: "WebView koordinat senkronizasyon sapmaları tamamen giderildi. 32-bit (ARM32) ve 64-bit (ARM64) mimari derlemeleri birleştirilerek tek ve kararlı bir mobil paket haline getirildi." },
-  { version: "v1.3.0 - Kısım 2", date: "21 Haziran 2026", text: "Mobil uygulama indirme bağlantıları yeni derlemelerle güncellendi. Cloudflare engellerini aşmak üzere tasarlanan yeni veri tarama altyapısı yayına alındı." },
-  { version: "v1.3.0", date: "18 Haziran 2026", text: "Gelişmiş güvenlik önlemleri ve yeni yasal onay (EULA) altyapısı entegre edildi. Ana sayfa tür satırları doğrudan API'den yüklenerek zenginleştirildi, benzer sezonlar tekil olarak gruplandı. Oynatıcı hız ve görüntü netleştirme seçenekleri eklendi!" },
-  { version: "v1.2.0", date: "14 Haziran 2026", text: "Özel tasarlanmış akıllı oynatıcı altyapısı sayesinde artık hiçbir video yarım kalmıyor. Pürüzsüz ve kesintisiz anime izleme deneyimi getirildi!" },
-  { version: "v1.1.5", date: "02 Haziran 2026", text: "Arama optimizasyonları ve görsel iyileştirmeler yapıldı. AniList entegrasyonu sayesinde aradığınız animeleri en doğru afiş ve puanlarla bulabilirsiniz." },
-  { version: "v1.0.0", date: "15 Mayıs 2026", text: "Clofthel tam sürüm yayında! Uygulama içi indirme yöneticisi eklendi, artık animeleri cihazınıza indirip internet olmadan da izleyebilirsiniz." }
+  {
+    version: 'v1.8.0',
+    date: 'GÃ¼ncel SÃ¼rÃ¼m',
+    text: 'Yeni Obsidian Minimal arayÃ¼z, Ä°zlemeye Devam Et ve ayarlar iÃ§in tam sunucu senkronizasyonu, 4 adÄ±mlÄ± yeni kayÄ±t akÄ±ÅŸÄ±, anlÄ±k bildirimler ve uzaktan OTA gÃ¼ncelleme desteÄŸi.',
+  },
+  {
+    version: 'v1.7.0',
+    date: 'Ã–nceki SÃ¼rÃ¼m',
+    text: 'Resmi anime baÅŸlÄ±k logolarÄ±, yenilenen detay ekranÄ±, tek dokunuÅŸlu sezon seÃ§ici ve sinematik video oynatÄ±cÄ± arayÃ¼zÃ¼.',
+  },
+  {
+    version: 'v1.3.01',
+    date: '12 Temmuz 2026',
+    text: 'ARM32 ve ARM64 mimarileri tek kararlÄ± APK paketinde birleÅŸtirildi, oynatÄ±cÄ± kararlÄ±lÄ±ÄŸÄ± artÄ±rÄ±ldÄ±.',
+  },
+  {
+    version: 'v1.2.0',
+    date: '14 Haziran 2026',
+    text: 'AkÄ±llÄ± oynatÄ±cÄ± altyapÄ±sÄ±, fansub Ã¶nceliÄŸi ve AniList senkronizasyonu eklendi.',
+  },
+];
+
+const FANSUBS = [
+  'TRanimeizle',
+  'Seisubs / Seicode',
+  'BabaPro Fansub',
+  'TAÃ‡E',
+  'Anisekai',
+  'PuzzleSub',
+  'Aoi Fansub',
+  'Tempest Fansub',
 ];
 
 function CommentsSection({ targetId }: { targetId: string }) {
@@ -43,11 +82,16 @@ function CommentsSection({ targetId }: { targetId: string }) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [authorKey, setAuthorKey] = useState('');
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editContent, setEditContent] = useState('');
 
   useEffect(() => {
     let key = localStorage.getItem('clofthel_user_key');
     if (!key) {
-      key = 'key_' + Math.random().toString(36).substring(2, 15) + Math.random().toString(36).substring(2, 15);
+      key =
+        'key_' +
+        Math.random().toString(36).substring(2, 15) +
+        Math.random().toString(36).substring(2, 15);
       localStorage.setItem('clofthel_user_key', key);
     }
     setAuthorKey(key);
@@ -62,8 +106,8 @@ function CommentsSection({ targetId }: { targetId: string }) {
       if (data.success) {
         setComments(data.comments);
       }
-    } catch (err) {
-      console.error("Yorumlar alınamadı:", err);
+    } catch {
+      // ignore network error
     } finally {
       setLoading(false);
     }
@@ -74,32 +118,28 @@ function CommentsSection({ targetId }: { targetId: string }) {
     if (!authorName.trim() || !content.trim()) return;
     setSubmitting(true);
     setError('');
-    
+
     try {
       const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://api.clofthel.com.tr';
       const res = await fetch(`${apiUrl}/api/comments`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ targetId, authorName, content, authorKey })
+        body: JSON.stringify({ targetId, authorName, content, authorKey }),
       });
       const data = await res.json();
       if (data.success) {
-        // Yeni eklenen yorumun isMine durumunu anında true yap
         setComments([{ ...data.comment, isMine: true }, ...comments]);
         setAuthorName('');
         setContent('');
       } else {
-        setError(data.error || 'Yorum gönderilemedi.');
+        setError(data.error || 'Yorum gÃ¶nderilemedi.');
       }
-    } catch (err) {
-      setError('Bağlantı hatası.');
+    } catch {
+      setError('BaÄŸlantÄ± hatasÄ±.');
     } finally {
       setSubmitting(false);
     }
   };
-
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editContent, setEditContent] = useState('');
 
   const handleLike = async (id: string) => {
     try {
@@ -107,12 +147,10 @@ function CommentsSection({ targetId }: { targetId: string }) {
       const res = await fetch(`${apiUrl}/api/comments/${id}/like`, { method: 'POST' });
       const data = await res.json();
       if (data.success) {
-        setComments(comments.map(c => c._id === id ? { ...c, likeCount: data.likeCount } : c));
-      } else {
-        alert(data.error);
+        setComments(comments.map((c) => (c._id === id ? { ...c, likeCount: data.likeCount } : c)));
       }
-    } catch (err) {
-      console.error(err);
+    } catch {
+      // ignore
     }
   };
 
@@ -122,132 +160,164 @@ function CommentsSection({ targetId }: { targetId: string }) {
       const res = await fetch(`${apiUrl}/api/comments/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content: editContent, authorKey })
+        body: JSON.stringify({ content: editContent, authorKey }),
       });
       const data = await res.json();
       if (data.success) {
-        setComments(comments.map(c => c._id === id ? { ...c, content: editContent, isEdited: true } : c));
+        setComments(
+          comments.map((c) => (c._id === id ? { ...c, content: editContent, isEdited: true } : c))
+        );
         setEditingId(null);
-      } else {
-        alert(data.error);
       }
-    } catch (err) {
-      console.error(err);
+    } catch {
+      // ignore
     }
   };
 
   const handleDelete = async (id: string) => {
-    if (!window.confirm("Bu yorumu silmek istediğinize emin misiniz?")) return;
+    if (!window.confirm('Bu yorum silinsin mi?')) return;
     try {
       const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://api.clofthel.com.tr';
       const res = await fetch(`${apiUrl}/api/comments/${id}`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ authorKey })
+        body: JSON.stringify({ authorKey }),
       });
       const data = await res.json();
       if (data.success) {
-        setComments(comments.filter(c => c._id !== id));
-      } else {
-        alert(data.error);
+        setComments(comments.filter((c) => c._id !== id));
       }
-    } catch (err) {
-      console.error(err);
+    } catch {
+      // ignore
     }
   };
 
   return (
-    <div className="flex flex-col gap-10 w-full max-w-4xl mx-auto">
-      {/* Yorum Ekleme Formu */}
-      <form onSubmit={handleSubmit} className="bg-white/5 border border-white/10 p-6 md:p-8 rounded-3xl flex flex-col gap-4 shadow-xl z-20 relative">
-        <h3 className="font-black text-xl md:text-2xl text-white mb-2">Bir Yorum veya İstek Bırak</h3>
-        {error && <div className="text-red-400 text-sm bg-red-500/10 p-3 rounded-lg border border-red-500/20 font-bold">{error}</div>}
-        <input 
-          type="text" 
-          placeholder="İsminiz" 
-          value={authorName} 
+    <div className="flex flex-col gap-8 w-full max-w-4xl mx-auto">
+      <form
+        onSubmit={handleSubmit}
+        className="bg-[#121216] border border-white/[0.08] p-6 rounded-2xl flex flex-col gap-3.5"
+      >
+        {error && (
+          <div className="text-red-400 text-xs bg-red-500/10 px-3.5 py-2.5 rounded-xl border border-red-500/20 font-medium">
+            {error}
+          </div>
+        )}
+        <input
+          type="text"
+          placeholder="KullanÄ±cÄ± adÄ±n"
+          value={authorName}
           onChange={(e) => setAuthorName(e.target.value)}
-          className="bg-black/50 border border-white/10 rounded-xl px-5 py-4 text-white outline-none focus:border-[#ff6b00]/50 transition-colors font-medium"
+          className="bg-[#0a0a0c] border border-white/[0.08] rounded-xl px-4 py-3 text-sm text-[#f5f5f7] placeholder:text-[#63636e] outline-none focus:border-white/30 transition-colors"
           required
         />
-        <textarea 
-          placeholder="Düşünceleriniz veya eklenmesini istediğiniz anime..." 
-          value={content} 
+        <textarea
+          placeholder="Yorumun veya eklenmesini istediÄŸin anime..."
+          value={content}
           onChange={(e) => setContent(e.target.value)}
-          className="bg-black/50 border border-white/10 rounded-xl px-5 py-4 text-white outline-none focus:border-[#ff6b00]/50 transition-colors min-h-[120px] resize-y font-medium"
+          className="bg-[#0a0a0c] border border-white/[0.08] rounded-xl px-4 py-3 text-sm text-[#f5f5f7] placeholder:text-[#63636e] outline-none focus:border-white/30 transition-colors min-h-[104px] resize-y"
           required
         />
-        <div className="flex justify-end mt-2">
-          <button 
-            type="submit" 
+        <div className="flex justify-end pt-1">
+          <button
+            type="submit"
             disabled={submitting}
-            className="bg-[#ff6b00] hover:bg-[#ff8e3c] text-black font-black px-10 py-4 rounded-xl transition-transform active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 shadow-lg shadow-[#ff6b00]/20"
+            className="bg-[#f5f5f7] hover:bg-white text-[#0a0a0c] font-semibold text-sm px-6 py-2.5 rounded-full transition-opacity disabled:opacity-40 cursor-pointer"
           >
-            {submitting ? 'Gönderiliyor...' : 'Gönder'}
+            {submitting ? 'GÃ¶nderiliyor...' : 'GÃ¶nder'}
           </button>
         </div>
       </form>
 
-      {/* Yorumlar Listesi */}
-      <div className="flex flex-col gap-4">
-        {loading ? (
-          <div className="text-center py-10 text-[#8e8e9f] font-bold">Yorumlar yükleniyor...</div>
-        ) : comments.length === 0 ? (
-          <div className="text-center py-16 bg-white/[0.02] border border-white/5 rounded-3xl text-[#8e8e9f] font-medium">
-            Henüz yorum yapılmamış. İlk yorumu sen yap!
-          </div>
-        ) : (
-          <div className="columns-1 sm:columns-2 lg:columns-3 gap-6 max-h-[700px] overflow-y-auto pr-2 custom-scrollbar pb-10 pt-4">
-            {comments.map((c, i) => {
-              const rotation = i % 3 === 0 ? '-rotate-2' : i % 3 === 1 ? 'rotate-2' : 'rotate-1';
-              const margin = i % 2 === 0 ? 'mt-2' : 'mt-8';
-              return (
-                <div key={c._id} className={`bg-[#121217] border border-white/10 p-5 rounded-2xl flex flex-col gap-3 transition-all hover:bg-[#1a1a20] break-inside-avoid mb-6 hover:scale-[1.03] shadow-lg ${rotation} ${margin}`}>
-                  <div className="flex items-center justify-between">
-                    <span className="font-black text-white text-base">{c.authorName}</span>
-                    <span className="text-[10px] text-[#8e8e9f] font-bold bg-white/5 px-2 py-0.5 rounded-md">
-                      {new Date(c.createdAt).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })}
-                      {c.isEdited && ' (Düz)'}
-                    </span>
-                  </div>
-                  
-                  {editingId === c._id ? (
-                    <div className="flex flex-col gap-2 mt-1">
-                      <textarea 
-                        className="w-full bg-black/50 border border-white/10 rounded-lg p-3 text-sm text-white outline-none focus:border-[#ff6b00]/50 min-h-[80px]"
-                        value={editContent}
-                        onChange={(e) => setEditContent(e.target.value)}
-                      />
-                      <div className="flex justify-end gap-2">
-                        <button type="button" onClick={() => setEditingId(null)} className="text-xs text-[#8e8e9f] hover:text-white px-2 py-1">İptal</button>
-                        <button type="button" onClick={() => handleEdit(c._id)} className="text-xs bg-[#ff6b00] text-black font-bold px-3 py-1 rounded flex items-center gap-1"><FaCheck/> Kaydet</button>
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="text-[#8e8e9f] text-sm leading-relaxed whitespace-pre-wrap font-medium">{c.content}</p>
-                  )}
-
-                  <div className="flex items-center justify-end gap-3 mt-2 border-t border-white/5 pt-3">
-                    {!editingId && c.isMine && (
-                      <>
-                        <button onClick={() => handleDelete(c._id)} className="text-[11px] text-red-400 hover:text-red-300 flex items-center gap-1 transition-colors px-2 py-1">
-                          <FaTrash /> Sil
-                        </button>
-                        <button onClick={() => { setEditingId(c._id); setEditContent(c.content); }} className="text-[11px] text-[#8e8e9f] hover:text-white flex items-center gap-1 transition-colors px-2 py-1">
-                          <FaEdit /> Düzenle
-                        </button>
-                      </>
-                    )}
-                    <button onClick={() => handleLike(c._id)} className="text-[11px] text-[#ff6b00] hover:text-[#ff8e3c] flex items-center gap-1 transition-colors font-bold bg-[#ff6b00]/10 hover:bg-[#ff6b00]/20 px-3 py-1.5 rounded-lg">
-                      <FaHeart /> {c.likeCount || 0}
-                    </button>
-                  </div>
+      {loading ? (
+        <div className="text-center py-8 text-[#63636e] text-sm">YÃ¼kleniyor...</div>
+      ) : comments.length === 0 ? (
+        <div className="text-center py-12 bg-[#121216] border border-white/[0.06] rounded-2xl text-[#63636e] text-sm">
+          HenÃ¼z yorum yok.
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 max-h-[540px] overflow-y-auto pr-1 custom-scrollbar">
+          {comments.map((c) => (
+            <div
+              key={c._id}
+              className="bg-[#121216] border border-white/[0.07] p-4 rounded-2xl flex flex-col justify-between gap-3"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <span className="font-semibold text-sm text-[#f5f5f7] truncate">
+                    {c.authorName}
+                  </span>
+                  <span className="text-[11px] text-[#63636e] shrink-0">
+                    {new Date(c.createdAt).toLocaleDateString('tr-TR', {
+                      day: 'numeric',
+                      month: 'short',
+                    })}
+                    {c.isEdited ? ' Â· dÃ¼z.' : ''}
+                  </span>
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+
+                {editingId === c._id ? (
+                  <div className="flex flex-col gap-2">
+                    <textarea
+                      className="w-full bg-[#0a0a0c] border border-white/15 rounded-lg p-2.5 text-xs text-white outline-none min-h-[72px]"
+                      value={editContent}
+                      onChange={(e) => setEditContent(e.target.value)}
+                    />
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        className="text-xs text-[#a1a1aa] hover:text-white px-2 py-1"
+                      >
+                        Ä°ptal
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleEdit(c._id)}
+                        className="text-xs bg-[#f5f5f7] text-[#0a0a0c] font-semibold px-3 py-1 rounded-full flex items-center gap-1"
+                      >
+                        <FaCheck className="w-2.5 h-2.5" /> Kaydet
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-[#a1a1aa] text-sm leading-relaxed whitespace-pre-wrap">
+                    {c.content}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2.5 border-t border-white/[0.06]">
+                {!editingId && c.isMine && (
+                  <>
+                    <button
+                      onClick={() => handleDelete(c._id)}
+                      className="text-[11px] text-red-400/80 hover:text-red-400 flex items-center gap-1 px-2 py-1 cursor-pointer"
+                    >
+                      <FaTrash className="w-2.5 h-2.5" /> Sil
+                    </button>
+                    <button
+                      onClick={() => {
+                        setEditingId(c._id);
+                        setEditContent(c.content);
+                      }}
+                      className="text-[11px] text-[#a1a1aa] hover:text-white flex items-center gap-1 px-2 py-1 cursor-pointer"
+                    >
+                      <FaEdit className="w-2.5 h-2.5" /> DÃ¼zenle
+                    </button>
+                  </>
+                )}
+                <button
+                  onClick={() => handleLike(c._id)}
+                  className="text-[11px] text-[#fb7185] hover:text-white bg-[#f43f5e]/10 hover:bg-[#f43f5e]/20 flex items-center gap-1.5 font-semibold px-2.5 py-1 rounded-full transition-colors cursor-pointer"
+                >
+                  <FaHeart className="w-2.5 h-2.5" /> {c.likeCount || 0}
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -265,16 +335,15 @@ export default function Home() {
     setIsSearching(false);
     try {
       const res = await fetch('/api/trending');
-      if (!res.ok) throw new Error('AniList bağlantısı başarısız oldu.');
+      if (!res.ok) throw new Error('BaÄŸlantÄ± hatasÄ±');
       const json = await res.json();
       if (json.success && Array.isArray(json.data)) {
         setAnimes(json.data);
       } else {
-        setError('Veri formatı geçersiz.');
+        setError('Veriler alÄ±namadÄ±.');
       }
-    } catch (err: any) {
-      console.error('Fetch error:', err);
-      setError('Trend animeler yüklenemedi.');
+    } catch {
+      setError('Trend animeler yÃ¼klenemedi.');
     } finally {
       setLoading(false);
     }
@@ -283,7 +352,6 @@ export default function Home() {
   useEffect(() => {
     loadPopularAnimes();
   }, []);
-
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -301,28 +369,27 @@ export default function Home() {
     setError(null);
 
     try {
-      const res = await fetch(`/api/proxy/animes/search?q=${encodeURIComponent(searchQuery)}`);
-      if (!res.ok) throw new Error('Arama başarısız oldu.');
+      const res = await fetch(`/api/proxy/animes/search?q=${encodeURIComponent(query)}`);
+      if (!res.ok) throw new Error('Arama baÅŸarÄ±sÄ±z');
       const json = await res.json();
       if (json.success && Array.isArray(json.data)) {
-        const mappedAnimes = json.data.map((item: any) => ({
+        const mappedAnimes: Anime[] = json.data.map((item: any) => ({
           id: item.anilist_id || 0,
           _id: item._id,
-          title: item.anime_title || 'Bilinmeyen',
+          title: item.anime_title || item.orijinal_ad || 'Bilinmeyen',
           titleRomaji: item.anime_title || '',
-          cover: item.cover_image || 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=500&auto=format&fit=crop&q=60',
-          score: item.average_score ? (item.average_score / 10).toFixed(1) : 'N/A',
+          cover: item.cover_image || '',
+          score: item.average_score ? (item.average_score / 10).toFixed(1) : 'â€”',
           episodes: item.total_episodes || null,
           format: item.format || 'TV',
           genres: item.genres || [],
         }));
-        setAnimes(mappedAnimes as any);
+        setAnimes(mappedAnimes);
       } else {
         setAnimes([]);
       }
-    } catch (err) {
-      console.error(err);
-      setError('Arama sırasında bir hata oluştu.');
+    } catch {
+      setError('Arama sÄ±rasÄ±nda bir hata oluÅŸtu.');
     } finally {
       setLoading(false);
     }
@@ -333,170 +400,115 @@ export default function Home() {
     loadPopularAnimes();
   };
 
-  const scrollToApp = () => {
-    const el = document.getElementById('download-section');
-    el?.scrollIntoView({ behavior: 'smooth' });
-  };
-
-  const scrollToAnimes = () => {
-    const el = document.getElementById('anime-database');
-    el?.scrollIntoView({ behavior: 'smooth' });
-  };
-
   return (
-    <div className="min-h-screen bg-[#0a0a0c] text-[#f4f4f7] font-sans antialiased selection:bg-[#ff6b00] selection:text-black">
-      {/* HEADER */}
-      <header className="fixed top-0 z-50 w-full px-6 py-4 bg-[#0a0a0c]/80 backdrop-blur-md border-b border-white/5">
-        <div className="max-w-6xl mx-auto flex justify-between items-center">
-          <Link href="/" className="flex items-center gap-3 group">
-            <img src="/mainLogo.png" alt="Clofthel Logo" className="h-10 w-auto transition-transform group-hover:scale-105" />
-            <span className="font-extrabold text-2xl tracking-tight bg-gradient-to-r from-[#ff6b00] to-[#ff8e3c] bg-clip-text text-transparent hidden sm:block">
-              Clofthel
+    <div className="min-h-screen bg-[#0a0a0c] text-[#f5f5f7] selection:bg-[#f43f5e] selection:text-white">
+      {/* â”€â”€ HEADER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+      <header className="sticky top-0 z-50 w-full bg-[#0a0a0c]/85 backdrop-blur-xl border-b border-white/[0.06]">
+        <div className="max-w-6xl mx-auto px-5 h-16 flex items-center justify-between">
+          <Link href="/" className="flex items-center gap-2.5">
+            <img src="/mainLogo.png" alt="Clofthel" className="h-8 w-8 object-contain" />
+            <span className="font-bold text-lg tracking-tight text-[#f5f5f7]">
+              Clof<span className="text-[#f43f5e]">thel</span>
             </span>
           </Link>
-          <div className="flex gap-4 items-center">
-            <button onClick={scrollToAnimes} className="text-sm font-bold text-[#8e8e9f] hover:text-white transition-colors hidden md:block">
-              Anime Arşivi
-            </button>
-            <button onClick={scrollToApp} className="px-5 py-2.5 bg-gradient-to-r from-[#ff6b00] to-[#ff8e3c] text-black font-black text-sm rounded-xl shadow-lg shadow-[#ff6b00]/20 hover:scale-105 active:scale-95 transition-all">
-              Hemen İndir
-            </button>
-          </div>
+
+          <nav className="hidden md:flex items-center gap-7 text-sm text-[#a1a1aa] font-medium">
+            <a href="#anime-database" className="hover:text-white transition-colors">
+              Katalog
+            </a>
+            <a href="#changelog" className="hover:text-white transition-colors">
+              SÃ¼rÃ¼mler
+            </a>
+            <a href="#community" className="hover:text-white transition-colors">
+              Topluluk
+            </a>
+          </nav>
+
+          <a
+            href="/api/download-apk"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#f5f5f7] hover:bg-white text-[#0a0a0c] text-xs sm:text-sm font-semibold transition-colors"
+          >
+            <FaDownload className="w-3 h-3" />
+            APK Ä°ndir
+          </a>
         </div>
       </header>
 
-      <main className="flex flex-col gap-0">
-        
-        {/* HERO SECTION */}
-        <section className="relative min-h-[90vh] flex flex-col items-center justify-center px-6 pt-20 overflow-hidden">
-          {/* Background Effects */}
-          <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[80vw] h-[80vw] max-w-[800px] max-h-[800px] bg-[#ff6b00]/15 blur-[120px] rounded-full pointer-events-none" />
-          <div className="absolute top-0 w-full h-full bg-[url('https://images.unsplash.com/photo-1618336753974-aae8e04506aa?q=80&w=2070&auto=format&fit=crop')] opacity-[0.03] bg-cover bg-center pointer-events-none mix-blend-screen" />
+      <main>
+        {/* â”€â”€ HERO â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+        <section className="relative px-5 pt-24 pb-20 md:pt-32 md:pb-28 overflow-hidden">
+          <div className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 w-[620px] h-[340px] bg-[#f43f5e]/[0.11] blur-[130px] rounded-full" />
 
-          <div className="relative z-10 max-w-4xl mx-auto text-center flex flex-col items-center gap-8 animate-fade-in mt-10">
-            <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#ff6b00]/10 border border-[#ff6b00]/20 text-[#ff6b00] font-bold text-xs uppercase tracking-widest mb-4">
-              <span className="w-2 h-2 rounded-full bg-[#ff6b00] animate-pulse" />
-              Sürüm 1.3.01 Yayında
-            </div>
-            
-            <div className="inline-flex items-center justify-center gap-2 text-[#8e8e9f] font-black text-xs uppercase tracking-widest mb-6 border border-white/10 bg-white/5 px-4 py-2 rounded-full">
-              <FaRocket className="text-[#ff6b00]" />
-              <span>AI Native 4K • Reklamsız • Tamamen Ücretsiz</span>
+          <div className="relative z-10 max-w-3xl mx-auto text-center flex flex-col items-center animate-fade-in">
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#121216] border border-white/[0.08] text-xs font-medium text-[#a1a1aa] mb-7">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#f43f5e]" />
+              <span>Clofthel v{APP_VERSION} Â· Android</span>
             </div>
 
-            <h1 className="text-5xl md:text-7xl lg:text-8xl font-black tracking-tighter leading-[1.1] drop-shadow-2xl">
-              Anime İzlemenin <br />
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-[#ff6b00] via-[#ff8e3c] to-[#ffc837]">
-                En Saf Hali
-              </span>
+            <h1 className="text-4xl sm:text-6xl md:text-7xl font-extrabold tracking-tight leading-[1.06] text-[#f5f5f7]">
+              Anime izlemenin
+              <br />
+              <span className="text-[#f43f5e]">en sade hali.</span>
             </h1>
-            
-            <p className="text-[#8e8e9f] text-lg md:text-xl max-w-2xl font-medium leading-relaxed mt-6">
-              Binlerce animeyi <span className="text-white font-bold">AI Native 4K</span> kalitesinde, tamamen reklamsız ve kesintisiz izleyin. Tarayıcı limitlerine takılmadan, doğrudan bilgisayarınızda veya telefonunuzda pürüzsüz bir deneyim yaşayın.
+
+            <p className="text-[#a1a1aa] text-base sm:text-lg max-w-xl mt-6 leading-relaxed">
+              ReklamsÄ±z akÄ±ÅŸ, bulut senkronizasyonu ve akÄ±llÄ± oynatÄ±cÄ± tek bir minimalist Android uygulamasÄ±nda.
             </p>
 
-            <div id="download-section" className="flex flex-col sm:flex-row items-center gap-6 mt-10 mb-16 w-full justify-center">
-              <a 
-                href="/api/download-apk?type=android" 
-                download="Clofthel-v1.3.01-arm.apk"
-                className="flex items-center justify-center gap-3 bg-[#1e1e24] border border-white/10 text-white px-8 py-5 rounded-2xl font-black hover:bg-[#2a2a32] hover:scale-105 active:scale-95 transition-all shadow-xl w-full sm:w-auto text-lg group"
+            <div
+              id="download-section"
+              className="flex flex-col sm:flex-row items-center justify-center gap-3.5 mt-10 w-full sm:w-auto"
+            >
+              <a
+                href="/api/download-apk"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-full bg-[#f5f5f7] hover:bg-white text-[#0a0a0c] font-bold text-sm sm:text-base transition-transform active:scale-[0.98]"
               >
-                <FaAndroid className="w-7 h-7 text-[#3DDC84] transition-transform group-hover:-translate-y-1" />
-                Android İndir (ARM32 / ARM64)
+                <FaAndroid className="w-5 h-5 text-[#0a0a0c]" />
+                Android Ä°ndir (v{APP_VERSION})
               </a>
-              <a 
-                href="/api/download-apk?type=emulator" 
-                download="Clofthel-v1.3.01-emulator.apk"
-                className="flex items-center justify-center gap-3 bg-[#1e1e24] border border-[#ff6b00]/30 text-white px-8 py-5 rounded-2xl font-black hover:bg-[#2a2a32] hover:scale-105 active:scale-95 transition-all shadow-xl w-full sm:w-auto text-lg group"
-              >
-                <FaAndroid className="w-7 h-7 text-[#ff6b00] transition-transform group-hover:-translate-y-1" />
-                Emülatör İndir (x86 / x64)
-              </a>
-              <button disabled className="flex items-center justify-center gap-3 bg-white/5 text-[#8e8e9f] px-8 py-5 rounded-2xl font-black w-full sm:w-auto text-lg cursor-not-allowed border border-white/10">
-                <FaWindows className="w-7 h-7 opacity-50" />
-                Windows (Yakında)
-              </button>
-            </div>
-          </div>
 
-          <div className="absolute bottom-10 animate-bounce cursor-pointer opacity-50 hover:opacity-100 transition-opacity" onClick={scrollToAnimes}>
-            <FaChevronDown className="w-8 h-8 text-white" />
+              <a
+                href="#anime-database"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-full bg-[#121216] hover:bg-[#17171c] border border-white/[0.08] text-[#f5f5f7] font-semibold text-sm sm:text-base transition-colors"
+              >
+                KataloÄŸu KeÅŸfet
+                <FaArrowRight className="w-3.5 h-3.5 text-[#a1a1aa]" />
+              </a>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-2.5 mt-12">
+              {['ReklamsÄ±z', 'Bulut Senkronizasyon', 'Otomatik OTA', 'Ã–zel Listeler'].map(
+                (tag) => (
+                  <span
+                    key={tag}
+                    className="px-3.5 py-1.5 rounded-full bg-[#121216] border border-white/[0.06] text-xs font-medium text-[#a1a1aa]"
+                  >
+                    {tag}
+                  </span>
+                )
+              )}
+            </div>
           </div>
         </section>
 
-        {/* FEATURES & PATCH NOTES */}
-        <section className="bg-[#121217] py-24 px-6 border-y border-white/5 relative z-10">
-          <div className="max-w-6xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-16">
-            
-            {/* Features */}
-            <div className="flex flex-col gap-8">
-              <h2 className="text-3xl md:text-4xl font-black">Neden Clofthel?</h2>
-              <div className="flex flex-col gap-6">
-                <div className="flex gap-4">
-                  <div className="w-12 h-12 rounded-xl bg-[#ff6b00]/10 flex items-center justify-center flex-shrink-0 text-[#ff6b00]">
-                    <FaRocket className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-lg mb-1">Mükemmel Hız ve Akıcılık</h3>
-                    <p className="text-[#8e8e9f] text-sm leading-relaxed">Özel oynatıcı motorumuzla kesintisiz bir deneyim yaşıyorsunuz. Tıkanma, 5. saniyede durma veya donma derdi yok.</p>
-                  </div>
-                </div>
-                <div className="flex gap-4">
-                  <div className="w-12 h-12 rounded-xl bg-[#ff6b00]/10 flex items-center justify-center flex-shrink-0 text-[#ff6b00]">
-                    <FaCheckCircle className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-lg mb-1">Cihaza İndirme Özelliği</h3>
-                    <p className="text-[#8e8e9f] text-sm leading-relaxed">Bölümleri doğrudan yüksek hızda bilgisayarınıza veya telefonunuza indirip internetsiz ortamlarda da izleyebilirsiniz.</p>
-                  </div>
-                </div>
-                <div className="flex gap-4">
-                  <div className="w-12 h-12 rounded-xl bg-[#ff6b00]/10 flex items-center justify-center flex-shrink-0 text-[#ff6b00]">
-                    <FaSearch className="w-6 h-6" />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-lg mb-1">Gelişmiş Arama Sistemi</h3>
-                    <p className="text-[#8e8e9f] text-sm leading-relaxed">Güçlü algoritmamız sayesinde binlerce anime arasında saniyeler içinde aradığınızı bulun, AniList senkronizasyonu ile en detaylı bilgilere erişin.</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Patch Notes */}
-            <div className="flex flex-col gap-8 bg-white/[0.02] border border-white/5 p-8 rounded-3xl">
-              <h2 className="text-2xl font-black flex items-center gap-3">
-                <FaCaretRight className="w-6 h-6 text-[#ff6b00]" />
-                Yama Notları
-              </h2>
-              <div className="flex flex-col gap-6">
-                {PATCH_NOTES.map((note, idx) => (
-                  <div key={idx} className="relative pl-6 border-l border-white/10 before:absolute before:left-[-5px] before:top-1.5 before:w-2.5 before:h-2.5 before:rounded-full before:bg-[#ff6b00]">
-                    <div className="flex items-center gap-3 mb-1">
-                      <span className="font-black text-white">{note.version}</span>
-                      <span className="text-xs text-[#8e8e9f] font-bold">{note.date}</span>
-                    </div>
-                    <p className="text-sm text-[#8e8e9f] leading-relaxed">{note.text}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-          </div>
-        </section>
-
-        {/* ANIME DATABASE SECTION */}
-        <section id="anime-database" className="py-24 px-6 relative z-10 min-h-screen">
-          <div className="max-w-6xl mx-auto flex flex-col gap-10">
-            <div className="flex flex-col md:flex-row justify-between items-end gap-6 border-b border-white/10 pb-6">
+        {/* â”€â”€ CATALOG â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+        <section
+          id="anime-database"
+          className="px-5 py-20 border-t border-white/[0.06] bg-[#0a0a0c]"
+        >
+          <div className="max-w-6xl mx-auto flex flex-col gap-8">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-5">
               <div>
-                <h2 className="text-3xl md:text-5xl font-black mb-2">{isSearching ? 'Arama Sonuçları' : 'Katalog'}</h2>
-                <p className="text-[#8e8e9f] text-sm">Geniş anime arşivimizi web üzerinden keşfedin, izlemek için uygulamayı kullanın.</p>
+                <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
+                  {isSearching ? 'Arama SonuÃ§larÄ±' : 'Trend Katalog'}
+                </h2>
               </div>
-              
-              <form onSubmit={handleSearch} className="w-full md:w-96 relative group">
+
+              <form onSubmit={handleSearch} className="w-full md:w-88 relative">
+                <FaSearch className="w-3.5 h-3.5 text-[#63636e] absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Anime Ara..."
+                  placeholder="Anime ara..."
                   value={searchQuery}
                   onChange={(e) => {
                     const val = e.target.value;
@@ -505,151 +517,162 @@ export default function Home() {
                       window.location.href = 'http://192.168.1.13:23504';
                     }
                   }}
-                  className="w-full bg-[#16161c] border border-white/10 text-white rounded-2xl px-6 py-4 outline-none focus:border-[#ff6b00] focus:ring-1 focus:ring-[#ff6b00] transition-all"
+                  className="w-full bg-[#121216] border border-white/[0.08] text-sm text-[#f5f5f7] placeholder:text-[#63636e] rounded-full pl-10 pr-20 py-3 outline-none focus:border-white/30 transition-colors"
                 />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={clearSearch}
+                    className="absolute right-16 top-1/2 -translate-y-1/2 text-[#63636e] hover:text-white p-1 cursor-pointer"
+                    aria-label="Temizle"
+                  >
+                    <FaTimes className="w-3.5 h-3.5" />
+                  </button>
+                )}
                 <button
                   type="submit"
-                  className="absolute right-2 top-2 bottom-2 bg-gradient-to-r from-[#ff6b00] to-[#ff8e3c] text-black px-6 rounded-xl font-bold hover:scale-105 active:scale-95 transition-transform"
+                  className="absolute right-1.5 top-1.5 bottom-1.5 px-4 rounded-full bg-[#f5f5f7] hover:bg-white text-[#0a0a0c] text-xs font-semibold cursor-pointer"
                 >
                   Ara
                 </button>
               </form>
             </div>
 
-            {isSearching && (
-              <div className="flex justify-between items-center bg-[#16161c] px-6 py-4 rounded-xl border border-white/5">
-                <p className="text-sm">"<span className="text-[#ff6b00] font-bold">{searchQuery}</span>" için sonuçlar listeleniyor.</p>
-                <button onClick={clearSearch} className="text-xs font-bold text-[#8e8e9f] hover:text-white transition-colors flex items-center gap-1">
-                  <FaTimes /> Aramayı Temizle
-                </button>
-              </div>
-            )}
-
             {error && (
-              <div className="bg-red-500/10 border border-red-500/20 text-red-400 p-6 rounded-2xl text-center flex flex-col items-center">
-                <FaExclamationTriangle className="w-8 h-8 mb-2 opacity-80" />
-                <p className="font-bold mb-2">Hata Oluştu</p>
-                <p className="text-sm">{error}</p>
+              <div className="bg-red-500/10 border border-red-500/20 text-red-400 px-4 py-3 rounded-xl text-sm">
+                {error}
               </div>
             )}
 
             {loading ? (
-              <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-6">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 sm:gap-5">
                 {[...Array(10)].map((_, i) => (
-                  <div key={i} className="aspect-[5/7] bg-white/5 animate-pulse rounded-2xl border border-white/5" />
+                  <div
+                    key={i}
+                    className="aspect-[2/3] bg-[#121216] animate-pulse rounded-xl border border-white/[0.06]"
+                  />
                 ))}
               </div>
             ) : animes.length > 0 ? (
-              <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-5 gap-4 md:gap-6">
-                {animes.map((anime) => (
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4 sm:gap-5">
+                {animes.map((anime, idx) => (
                   <Link
-                    key={anime.id}
-                    href={isSearching ? `/anime/${(anime as any)._id}` : `/anime/al/${anime.id}`}
-                    className="group flex flex-col gap-3 relative"
+                    key={`${anime.id || anime._id || idx}`}
+                    href={isSearching && anime._id ? `/anime/${anime._id}` : `/anime/al/${anime.id}`}
+                    className="group flex flex-col gap-2.5"
                   >
-                    <div className="aspect-[5/7] rounded-2xl overflow-hidden bg-black relative border border-white/5 group-hover:border-[#ff6b00]/50 transition-colors shadow-xl">
-                      <img
-                        src={anime.cover || 'https://images.unsplash.com/photo-1578632767115-351597cf2477?w=500&auto=format&fit=crop&q=60'}
-                        alt={anime.title}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/0 opacity-0 group-hover:opacity-100 transition-opacity flex items-end justify-center pb-6">
-                        <span className="bg-[#ff6b00] text-black font-black text-xs px-4 py-2 rounded-full transform translate-y-4 group-hover:translate-y-0 transition-transform">İncele</span>
-                      </div>
-                      <div className="absolute top-2 right-2 bg-black/60 backdrop-blur-md px-2 py-1 rounded-lg text-xs font-bold border border-white/10 flex items-center gap-1">
-                        <FaStar className="text-[#ff6b00]" /> {anime.score}
-                      </div>
+                    <div className="aspect-[2/3] rounded-xl overflow-hidden bg-[#121216] relative border border-white/[0.07] group-hover:border-white/25 transition-colors">
+                      {anime.cover ? (
+                        <img
+                          src={anime.cover}
+                          alt={anime.title}
+                          loading="lazy"
+                          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-[#63636e] text-xs">
+                          GÃ¶rsel yok
+                        </div>
+                      )}
+                      {anime.score && anime.score !== 'N/A' && anime.score !== 'â€”' && (
+                        <div className="absolute top-2 right-2 bg-[#0a0a0c]/80 backdrop-blur-md px-2 py-0.5 rounded-md text-[11px] font-semibold border border-white/10 flex items-center gap-1">
+                          <FaStar className="w-2.5 h-2.5 text-[#f43f5e]" />
+                          <span>{anime.score}</span>
+                        </div>
+                      )}
                     </div>
-                    <div className="flex flex-col px-1">
-                      <h3 className="font-bold text-sm line-clamp-2 leading-tight group-hover:text-[#ff6b00] transition-colors" title={anime.title}>
+                    <div className="px-0.5">
+                      <h3
+                        className="font-semibold text-sm text-[#f5f5f7] line-clamp-2 leading-snug group-hover:text-white transition-colors"
+                        title={anime.title}
+                      >
                         {anime.title}
                       </h3>
-                      <div className="flex justify-between items-center mt-1">
-                        <span className="text-xs text-[#8e8e9f] font-medium">{anime.format || 'TV'}</span>
-                        <span className="text-xs text-[#8e8e9f] font-medium">{anime.episodes ? `${anime.episodes} Bölüm` : '? Bölüm'}</span>
+                      <div className="flex items-center gap-2 mt-1 text-xs text-[#63636e]">
+                        <span>{anime.format || 'TV'}</span>
+                        <span>Â·</span>
+                        <span>{anime.episodes ? `${anime.episodes} BÃ¶lÃ¼m` : 'Devam ediyor'}</span>
                       </div>
                     </div>
                   </Link>
                 ))}
               </div>
             ) : (
-              <div className="text-center py-20 bg-white/5 rounded-3xl border border-white/5">
-                <p className="text-[#8e8e9f] text-lg">Hiçbir anime bulunamadı.</p>
+              <div className="text-center py-16 bg-[#121216] rounded-2xl border border-white/[0.06] text-[#63636e] text-sm">
+                SonuÃ§ bulunamadÄ±.
               </div>
             )}
           </div>
         </section>
 
-        {/* ISTEK LISTESI VE YORUMLAR (DISQUS) */}
-        <section className="py-24 px-6 relative z-10 border-t border-white/5 bg-[#0a0a0c]">
+        {/* â”€â”€ CHANGELOG â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+        <section
+          id="changelog"
+          className="px-5 py-20 border-t border-white/[0.06] bg-[#0e0e12]"
+        >
           <div className="max-w-4xl mx-auto flex flex-col gap-8">
-            <div className="text-center">
-              <h2 className="text-3xl md:text-5xl font-black mb-4 tracking-tight">İstek Listesi & <span className="text-[#ff6b00]">Değerlendirmeler</span></h2>
-              <p className="text-[#8e8e9f] text-sm md:text-base leading-relaxed">
-                Platform hakkındaki düşüncelerini, eklenmesini istediğin animeleri veya genel tavsiyelerini aşağıdan toplulukla paylaşabilirsin.
-              </p>
-            </div>
-            
-            <div className="w-full">
-              <CommentsSection targetId="homepage" />
-            </div>
-          </div>
-        </section>
-
-        {/* FANSUBS SECTION */}
-        <section className="py-24 px-6 bg-gradient-to-b from-[#0a0a0c] to-[#121217] relative z-10 border-t border-white/5">
-          <div className="max-w-6xl mx-auto flex flex-col items-center gap-12">
-            <div className="text-center max-w-4xl">
-              <h2 className="text-4xl md:text-6xl font-black mb-6 tracking-tight text-transparent bg-clip-text bg-gradient-to-r from-[#ff6b00] to-[#ffc837]">Gerçek Kahramanlar</h2>
-              <p className="text-[#8e8e9f] text-lg md:text-xl font-medium leading-relaxed">
-                Bu eşsiz deneyimi biz değil, gece gündüz demeden anadilimizde anime izlememizi sağlayan, muazzam çeviriler ve dizgiler yapan büyük kahramanlarımız var etti. Anime topluluğunun bel kemiği olan değerli fansub ekiplerine sonsuz teşekkürler!
-              </p>
-            </div>
-            
-            <div className="flex flex-wrap justify-center gap-4 w-full">
-              {[
-                { name: 'Seisubs / Seicode', color: 'from-white to-[#a1a1aa]' },
-                { name: 'TrAnimeİzle', color: 'from-[#d4d4d8] to-[#71717a]' },
-                { name: 'TAÇE', color: 'from-[#fcd34d] to-[#d97706]' },
-                { name: 'Akatsuki Fansub', color: 'from-white to-[#8e8e9f]' },
-                { name: 'Tempest Fansub', color: 'from-[#e4e4e7] to-[#a1a1aa]' },
-                { name: 'PuzzleSub', color: 'from-[#ff8e3c] to-[#ff6b00]' },
-                { name: 'Anisekai Fansub', color: 'from-[#f4f4f5] to-[#d4d4d8]' },
-                { name: 'Aoi Fansub', color: 'from-[#d1d5db] to-[#6b7280]' }
-              ].map((sub, idx) => (
-                <div 
-                  key={idx}
-                  className="bg-[#121217] border border-white/10 rounded-2xl px-6 py-4 flex flex-col items-center justify-center transition-all hover:scale-110 hover:-translate-y-1 shadow-lg hover:shadow-[#ff6b00]/20 cursor-default"
-                >
-                  <h3 className={`font-black text-xl md:text-2xl text-transparent bg-clip-text bg-gradient-to-r ${sub.color}`}>
-                    {sub.name}
-                  </h3>
+            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">SÃ¼rÃ¼m NotlarÄ±</h2>
+            <div className="flex flex-col divide-y divide-white/[0.06] bg-[#121216] border border-white/[0.07] rounded-2xl overflow-hidden">
+              {PATCH_NOTES.map((note, idx) => (
+                <div key={idx} className="p-5 sm:p-6 flex flex-col sm:flex-row gap-2 sm:gap-8">
+                  <div className="sm:w-36 shrink-0 flex sm:flex-col items-center sm:items-start gap-2 sm:gap-0.5">
+                    <span className="font-bold text-sm text-[#f5f5f7] flex items-center gap-2">
+                      {idx === 0 && <span className="w-1.5 h-1.5 rounded-full bg-[#f43f5e]" />}
+                      {note.version}
+                    </span>
+                    <span className="text-xs text-[#63636e]">{note.date}</span>
+                  </div>
+                  <p className="text-sm text-[#a1a1aa] leading-relaxed">{note.text}</p>
                 </div>
               ))}
             </div>
           </div>
         </section>
 
-      </main>
-      
-      {/* FOOTER */}
-      <footer className="border-t border-white/5 bg-[#0a0a0c] pt-16 pb-8 text-center text-[#8e8e9f]">
-        <div className="max-w-4xl mx-auto px-6 flex flex-col gap-6 items-center">
-          <img src="/mainLogo.png" alt="Clofthel Logo" className="h-16 w-auto mb-2 transform hover:scale-110 transition-transform" />
-          <p className="text-sm md:text-base font-medium leading-relaxed max-w-2xl">
-            Biz bu platformu ticari kaygılarla değil, <span className="text-white font-bold">anime topluluğu</span> ve gece gündüz demeden emek veren <span className="text-white font-bold">değerli fansub grupları</span> için geliştirdik. 
-            Amacımız, en saf, reklamsız ve kesintisiz anime deneyimini ücretsiz olarak sizlere sunmaktır. Çevirilerdeki tüm emek ilgili fansublara aittir.
-          </p>
-          <div className="flex flex-wrap justify-center gap-6 text-xs text-[#8e8e9f]/60 mt-6 font-medium">
-            <Link href="/terms-of-service" className="hover:text-[#8e8e9f] transition-colors">Hizmet Şartları</Link>
-            <span className="text-white/10">·</span>
-            <Link href="/privacy-policy" className="hover:text-[#8e8e9f] transition-colors">Gizlilik Politikası</Link>
-            <span className="text-white/10">·</span>
-            <Link href="/security-policy" className="hover:text-[#8e8e9f] transition-colors">Güvenlik Politikası</Link>
+        {/* â”€â”€ COMMUNITY â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+        <section id="community" className="px-5 py-20 border-t border-white/[0.06]">
+          <div className="max-w-4xl mx-auto flex flex-col gap-8">
+            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">Ä°stek & Yorumlar</h2>
+            <CommentsSection targetId="homepage" />
           </div>
-          <p className="text-xs font-bold mt-4 opacity-40 tracking-wider">
-            © 2026 CLOFTHEL. BU WEB SİTESİ UYGULAMA İNDİRME VE İÇERİK KEŞFİ İÇİNDİR.
-          </p>
+        </section>
+
+        {/* â”€â”€ FANSUBS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+        <section className="px-5 py-16 border-t border-white/[0.06] bg-[#0e0e12]">
+          <div className="max-w-5xl mx-auto flex flex-col items-center gap-6 text-center">
+            <h2 className="text-lg font-semibold text-[#a1a1aa]">EmeÄŸi GeÃ§en Fansub Ekipleri</h2>
+            <div className="flex flex-wrap justify-center gap-2.5">
+              {FANSUBS.map((name) => (
+                <span
+                  key={name}
+                  className="px-4 py-2 rounded-full bg-[#121216] border border-white/[0.07] text-xs sm:text-sm font-medium text-[#f5f5f7]"
+                >
+                  {name}
+                </span>
+              ))}
+            </div>
+          </div>
+        </section>
+      </main>
+
+      {/* â”€â”€ FOOTER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+      <footer className="border-t border-white/[0.06] bg-[#0a0a0c] py-10 px-5">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#63636e]">
+          <div className="flex items-center gap-2">
+            <img src="/mainLogo.png" alt="Clofthel" className="h-5 w-5 object-contain opacity-80" />
+            <span>Â© 2026 Clofthel</span>
+          </div>
+          <div className="flex items-center gap-5">
+            <Link href="/terms-of-service" className="hover:text-[#a1a1aa] transition-colors">
+              Hizmet ÅartlarÄ±
+            </Link>
+            <Link href="/privacy-policy" className="hover:text-[#a1a1aa] transition-colors">
+              Gizlilik PolitikasÄ±
+            </Link>
+            <Link href="/security-policy" className="hover:text-[#a1a1aa] transition-colors">
+              GÃ¼venlik PolitikasÄ±
+            </Link>
+          </div>
         </div>
       </footer>
     </div>

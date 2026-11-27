@@ -103,45 +103,145 @@ export async function getMalIdFromAnilistId(anilistId) {
 }
 
 /**
- * Gets intro offset seconds for an anime given its fansub list
+ * Normalizes fansub names for reliable Turkish/case-insensitive matching
  */
-export async function getFansubOffsetSeconds(fansubList = []) {
-  let offsetsMap = bundledOffsets.offsets || {};
+function normalizeFansubKey(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/İ/g, 'i')
+    .replace(/I/g, 'i')
+    .replace(/ı/g, 'i')
+    .toLowerCase()
+    .replace(/ğ/g, 'g')
+    .replace(/ü/g, 'u')
+    .replace(/ş/g, 's')
+    .replace(/ö/g, 'o')
+    .replace(/ç/g, 'c')
+    .replace(/[\[\]\(\)\-_.:]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripFansubSuffix(norm) {
+  return norm.replace(/\b(fansub|fansubs|ceviri|sub|subs|team|ekibi|turkce)\b/g, '').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Loads merged fansub offset table (bundled defaults + backend synced overrides)
+ */
+async function loadMergedOffsetsMap() {
+  let offsetsMap = { ...(bundledOffsets.offsets || {}) };
   try {
     const stored = await AsyncStorage.getItem(FANSUB_OFFSETS_KEY);
     if (stored) {
       const parsed = JSON.parse(stored);
-      if (parsed.offsets) offsetsMap = parsed.offsets;
+      if (parsed.offsets && typeof parsed.offsets === 'object') {
+        offsetsMap = { ...offsetsMap, ...parsed.offsets };
+      }
     }
   } catch (e) {}
+  return offsetsMap;
+}
 
-  if (!fansubList || fansubList.length === 0) {
-    return offsetsMap['default'] || 0;
-  }
+/**
+ * Matches a single fansub name against the offset table (exact -> normalized -> stripped -> substring)
+ */
+function matchSingleFansubOffset(fansubName, offsetsMap) {
+  const cleanFs = normalizeFansubKey(fansubName);
+  if (!cleanFs) return null;
+  const strippedFs = stripFansubSuffix(cleanFs);
 
-  // Check matching fansub with exact and fuzzy substring matching
-  for (const fs of fansubList) {
-    if (!fs) continue;
-    const cleanFs = String(fs).replace(/[\[\]\(\)]/g, ' ').trim().toLowerCase();
-    if (!cleanFs) continue;
+  const entries = Object.entries(offsetsMap).filter(([k]) => k.toLowerCase() !== 'default');
 
-    // 1. Exact match
-    for (const [key, val] of Object.entries(offsetsMap)) {
-      if (key.toLowerCase() === cleanFs) {
-        return Number(val) || 0;
-      }
-    }
-
-    // 2. Fuzzy substring match (e.g. "Seicode Fansub" -> "Seicode", "TAÇE Fansub" -> "TAÇE")
-    for (const [key, val] of Object.entries(offsetsMap)) {
-      const cleanKey = key.toLowerCase();
-      if (cleanKey !== 'default' && (cleanFs.includes(cleanKey) || cleanKey.includes(cleanFs))) {
-        return Number(val) || 0;
-      }
+  // 1. Exact normalized match
+  for (const [key, val] of entries) {
+    if (normalizeFansubKey(key) === cleanFs) {
+      return { offsetSeconds: Number(val) || 0, matchedKey: key };
     }
   }
 
-  return offsetsMap['default'] || 0;
+  // 2. Exact match after stripping generic words ("Fansub", "Çeviri", etc.)
+  if (strippedFs) {
+    for (const [key, val] of entries) {
+      const strippedKey = stripFansubSuffix(normalizeFansubKey(key));
+      if (strippedKey && strippedKey === strippedFs) {
+        return { offsetSeconds: Number(val) || 0, matchedKey: key };
+      }
+    }
+  }
+
+  // 3. Fuzzy substring match (min 3 chars to avoid accidental matches)
+  for (const [key, val] of entries) {
+    const cleanKey = normalizeFansubKey(key);
+    const strippedKey = stripFansubSuffix(cleanKey);
+    if (cleanKey.length >= 3 && (cleanFs.includes(cleanKey) || cleanKey.includes(cleanFs))) {
+      return { offsetSeconds: Number(val) || 0, matchedKey: key };
+    }
+    if (strippedKey.length >= 3 && strippedFs.length >= 3 && (strippedFs.includes(strippedKey) || strippedKey.includes(strippedFs))) {
+      return { offsetSeconds: Number(val) || 0, matchedKey: key };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Resolves exact intro offset seconds strictly for the playing video's fansub.
+ * If videoFansub is known, NEVER falls back to unrelated fansubs from the anime's general list.
+ */
+export async function resolveFansubOffset(videoFansub = null, fallbackFansubList = []) {
+  const offsetsMap = await loadMergedOffsetsMap();
+  const defaultOffset = Number(offsetsMap['default']) || 0;
+
+  // 1. Strict per-video fansub resolution
+  if (videoFansub && String(videoFansub).trim()) {
+    const matched = matchSingleFansubOffset(videoFansub, offsetsMap);
+    if (matched) {
+      return {
+        offsetSeconds: matched.offsetSeconds,
+        matchedKey: matched.matchedKey,
+        activeFansub: String(videoFansub).trim(),
+        source: 'video_fansub_exact',
+      };
+    }
+    return {
+      offsetSeconds: defaultOffset,
+      matchedKey: null,
+      activeFansub: String(videoFansub).trim(),
+      source: 'video_fansub_default',
+    };
+  }
+
+  // 2. Fallback only if videoFansub was not detected
+  if (Array.isArray(fallbackFansubList) && fallbackFansubList.length > 0) {
+    for (const fs of fallbackFansubList) {
+      if (!fs) continue;
+      const matched = matchSingleFansubOffset(fs, offsetsMap);
+      if (matched) {
+        return {
+          offsetSeconds: matched.offsetSeconds,
+          matchedKey: matched.matchedKey,
+          activeFansub: String(fs).trim(),
+          source: 'fallback_fansub_list',
+        };
+      }
+    }
+  }
+
+  return {
+    offsetSeconds: defaultOffset,
+    matchedKey: null,
+    activeFansub: null,
+    source: 'default',
+  };
+}
+
+/**
+ * Gets intro offset seconds for an anime given its fansub list
+ */
+export async function getFansubOffsetSeconds(fansubList = [], videoFansub = null) {
+  const res = await resolveFansubOffset(videoFansub, fansubList);
+  return res.offsetSeconds;
 }
 
 /**
@@ -236,21 +336,64 @@ export async function fetchAniSkipTimes(anilistIdOrOptions, episodeNumber, episo
   let ep = episodeNumber;
   let epLen = episodeLength;
   let fansubs = fansubList;
+  let videoFansub = null;
   let malId = providedMalId;
   let epTitle = '';
   let fallbackMalIds = [];
+  let videoTimings = null;
 
   // Support options object
   if (typeof anilistIdOrOptions === 'object' && anilistIdOrOptions !== null) {
     anilistId = anilistIdOrOptions.anilistId;
     ep = anilistIdOrOptions.episodeNumber;
     epLen = anilistIdOrOptions.episodeLength || 0;
+    videoFansub = anilistIdOrOptions.videoFansub || null;
     fansubs = anilistIdOrOptions.fansubList || anilistIdOrOptions.fansubs || [];
     malId = anilistIdOrOptions.malId || null;
     epTitle = anilistIdOrOptions.episodeTitle || '';
+    videoTimings = anilistIdOrOptions.videoTimings || null;
     if (Array.isArray(anilistIdOrOptions.fallbackMalIds)) {
       fallbackMalIds = anilistIdOrOptions.fallbackMalIds;
     }
+  }
+
+  // 0. If the video source API itself already provided exact per-video intro/outro timings, use them directly!
+  if (videoTimings && typeof videoTimings.introStart === 'number' && typeof videoTimings.introEnd === 'number' && videoTimings.introEnd > videoTimings.introStart) {
+    const start = Math.max(0, parseFloat(videoTimings.introStart.toFixed(2)));
+    const end = Math.max(0, parseFloat(videoTimings.introEnd.toFixed(2)));
+    const edValid = typeof videoTimings.outroStart === 'number' && typeof videoTimings.outroEnd === 'number' && videoTimings.outroEnd > videoTimings.outroStart;
+    const opInterval = {
+      rawStartTime: start,
+      rawEndTime: end,
+      startTime: start,
+      endTime: end,
+      duration: Math.max(0, parseFloat((end - start).toFixed(2))),
+      fansubOffset: 0,
+      skipType: 'op',
+      source: 'video_api',
+    };
+    const edInterval = edValid ? {
+      rawStartTime: videoTimings.outroStart,
+      rawEndTime: videoTimings.outroEnd,
+      startTime: Math.max(0, parseFloat(videoTimings.outroStart.toFixed(2))),
+      endTime: Math.max(0, parseFloat(videoTimings.outroEnd.toFixed(2))),
+      duration: Math.max(0, parseFloat((videoTimings.outroEnd - videoTimings.outroStart).toFixed(2))),
+      fansubOffset: 0,
+      skipType: 'ed',
+      source: 'video_api',
+    } : null;
+
+    console.log(`✅ [AniSkip] Videoya özel sunucu intro süreleri kullanılıyor (Fansub: "${videoFansub || 'Bilinmiyor'}"): OP ${opInterval.startTime}s - ${opInterval.endTime}s`);
+    return {
+      op: opInterval,
+      ed: edInterval,
+      fansubOffset: 0,
+      activeFansub: videoFansub || null,
+      matchedFansubKey: videoFansub || null,
+      source: 'video_api',
+      malId: malId ? parseInt(malId, 10) : null,
+      anilistId: anilistId ? parseInt(anilistId, 10) : null,
+    };
   }
 
   // Parse clean and raw episode numbers
@@ -314,8 +457,9 @@ export async function fetchAniSkipTimes(anilistIdOrOptions, episodeNumber, episo
     return null;
   }
 
-  // Calculate Fansub Intro Offset
-  const fansubOffset = await getFansubOffsetSeconds(fansubs);
+  // Calculate Fansub Intro Offset strictly for THIS video's fansub
+  const fansubInfo = await resolveFansubOffset(videoFansub, fansubs);
+  const fansubOffset = fansubInfo.offsetSeconds;
 
   let opInterval = null;
   let edInterval = null;
@@ -348,15 +492,18 @@ export async function fetchAniSkipTimes(anilistIdOrOptions, episodeNumber, episo
     }
   }
 
-  console.log(`✅ [AniSkip] Skip times loaded (MAL ID: ${matchedMalId}, Ep: ${matchedEpNum}, Fansub Offset: ${fansubOffset}s):`, 
-    opInterval ? `OP: ${opInterval.startTime}s - ${opInterval.endTime}s` : 'No OP',
-    edInterval ? `ED: ${edInterval.startTime}s - ${edInterval.endTime}s` : 'No ED'
+  console.log(
+    `✅ [AniSkip + Fansub] Video Fansub: "${fansubInfo.activeFansub || 'Bilinmiyor'}" (Eşleşen: ${fansubInfo.matchedKey || 'default'}) | Fansub Intro Süresi: +${fansubOffset}s | MAL: ${matchedMalId} Ep: ${matchedEpNum} | ` +
+    (opInterval ? `Ham OP: ${opInterval.rawStartTime}s-${opInterval.rawEndTime}s ➔ Ayarlı OP: ${opInterval.startTime}s-${opInterval.endTime}s` : 'OP Yok')
   );
 
   return {
     op: opInterval,
     ed: edInterval,
     fansubOffset,
+    activeFansub: fansubInfo.activeFansub,
+    matchedFansubKey: fansubInfo.matchedKey,
+    fansubOffsetSource: fansubInfo.source,
     malId: matchedMalId,
     anilistId: anilistId ? parseInt(anilistId, 10) : null
   };

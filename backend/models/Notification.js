@@ -9,7 +9,8 @@ const NotificationSchema = new mongoose.Schema({
   anime: {
     type: mongoose.Schema.ObjectId,
     ref: 'Anime',
-    required: true,
+    required: false,
+    default: null,
   },
   type: {
     type: String,

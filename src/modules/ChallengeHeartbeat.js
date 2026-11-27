@@ -339,25 +339,21 @@ const coreChallengeHeartbeatJs = `
     var is404 = (pageTitle.indexOf('sayfa bulunamad') !== -1 || pageTitle.indexOf('not found') !== -1 || pageTitle.indexOf('404') !== -1 ||
                  bodyText.indexOf('sayfa bulunamad') !== -1 || bodyText.indexOf('aradığınız sayfa') !== -1);
 
-    if (is404 && path.indexOf('/arama') === -1 && !window.__404_redirected) {
+    if (is404 && path.indexOf('/arama') === -1 && path.indexOf('/katalog') === -1 && !window.__404_redirected) {
       window.__404_redirected = true;
-      var q = window.__TARGET_TITLE || '';
+      var q = window.__TARGET_TITLE_ROMAJI || window.__TARGET_TITLE_EN || window.__TARGET_TITLE || '';
       if (q) {
-        log('⚠️ [404] Sayfa bulunamadı! Arama sayfasına yönlendiriliyor: ' + q, 'warn');
-        window.location.replace(window.location.origin + '/arama/' + encodeURIComponent(q));
+        log('⚠️ [404] Sayfa bulunamadı! Katalog aramasına yönlendiriliyor: ' + q, 'warn');
+        window.location.replace(window.location.origin + '/katalog?q=' + encodeURIComponent(q));
         return;
       }
     }
 
-    // Arama Sayfası (/arama/... veya ?q=...)
-    if (path.indexOf('/arama') !== -1 || href.indexOf('/arama') !== -1) {
+    // Arama / Katalog Sayfası (/katalog?q=... veya /arama/...)
+    if (path.indexOf('/katalog') !== -1 || href.indexOf('/katalog') !== -1 || path.indexOf('/arama') !== -1 || href.indexOf('/arama') !== -1) {
       var allCards = document.querySelectorAll(
-        '.flx-block[data-href], .flx-block a, a[href*="/anime/"], .anime-card, .anime-card a, ' +
-        '.video-block a, .film-item a, .movie-item a, .search-result a, a[href$="-izle"], a[href*="-izle-"]'
+        'a[href*="/anime/"], .flx-block[data-href*="/anime/"], .flx-block a[href*="/anime/"], .anime-card a[href*="/anime/"]'
       );
-      if (!allCards || allCards.length === 0) {
-        allCards = document.querySelectorAll('a[href]');
-      }
 
       var candidates = [];
       var seenCandUrls = {};
@@ -366,24 +362,37 @@ const coreChallengeHeartbeatJs = `
         var cEl = allCards[ci];
         var rawUrl = cEl.getAttribute('data-href') || cEl.getAttribute('href') || '';
         if (!rawUrl || rawUrl.indexOf('#') === 0 || rawUrl.indexOf('javascript:') === 0) continue;
-        if (rawUrl.indexOf('/arama') !== -1 || rawUrl.indexOf('/kategori') !== -1 || rawUrl === '/') continue;
+        if (rawUrl.indexOf('/arama') !== -1 || rawUrl.indexOf('/katalog') !== -1 || rawUrl.indexOf('/kategori') !== -1 || rawUrl.indexOf('/takvim') !== -1 || rawUrl.indexOf('/haber') !== -1 || rawUrl === '/') continue;
         if (rawUrl.indexOf('/iletisim') !== -1 || rawUrl.indexOf('/dmca') !== -1 || rawUrl.indexOf('/login') !== -1 || rawUrl.indexOf('/kayit') !== -1) continue;
         if (rawUrl.indexOf('-bolum') !== -1 || rawUrl.indexOf('/bolum/') !== -1) continue;
 
-        var fullUrl = rawUrl.indexOf('http') === 0 ? rawUrl : (window.location.origin || 'https://www.tranimeizle.io') + (rawUrl.indexOf('/') === 0 ? '' : '/') + rawUrl;
+        var fullUrl = rawUrl.indexOf('http') === 0 ? rawUrl : (window.location.origin || 'https://www.tranimeizle.live') + (rawUrl.indexOf('/') === 0 ? '' : '/') + rawUrl;
+        // SADECE tranimeizle /anime/ linklerini kabul et — dış reklamları (smokstore vb.) ve /takvim linklerini KESİNLİKLE ele!
+        if (!/^https?:\\/\\/[^\\/]*tranimeizle[^\\/]*\\/anime\\/[^\\/?#]+/i.test(fullUrl)) continue;
         if (seenCandUrls[fullUrl]) continue;
-        seenCandUrls[fullUrl] = true;
 
+        // Nuxt AnimeFlipListCard puts <a> on poster AND <a> on title inside div.group
+        var cardParent = cEl.closest ? cEl.closest('.group, .flx-block, .film-item, .video-block, .anime-card, .movie-item, .search-result') : null;
         var titleNode = cEl.querySelector('h1, h2, h3, h4, .title, p.title, .etitle, span.title');
-        if (!titleNode && cEl.closest) {
-          var cardParent = cEl.closest('.flx-block, .film-item, .video-block, .anime-card, .movie-item, .search-result');
-          if (cardParent) {
-            titleNode = cardParent.querySelector('h1, h2, h3, h4, .title, p.title, .etitle, span.title');
-          }
+        if (!titleNode && cardParent) {
+          titleNode = cardParent.querySelector('h1, h2, h3, h4, .title, p.title, .etitle, span.title');
         }
         var candTitle = titleNode ? (titleNode.textContent || '').trim() : '';
+        var cardMetaText = '';
+        if (cardParent) {
+          var metaEls = cardParent.querySelectorAll('a[href*="/anime/"] p, a[href*="/anime/"] span, a[href*="/anime/"] div');
+          var metaParts = [];
+          for (var mi = 0; mi < metaEls.length; mi++) {
+            var mt = (metaEls[mi].textContent || '').trim();
+            if (mt && mt.length >= 2 && mt.length < 160 && mt !== candTitle && metaParts.indexOf(mt) === -1) {
+              metaParts.push(mt);
+            }
+          }
+          if (metaParts.length > 0) cardMetaText = metaParts.join(' ');
+        }
         if (!candTitle || candTitle.length < 2) {
-          var imgAlt = cEl.querySelector('img') ? (cEl.querySelector('img').getAttribute('alt') || '') : '';
+          var imgEl = cEl.querySelector('img') || (cardParent ? cardParent.querySelector('img') : null);
+          var imgAlt = imgEl ? (imgEl.getAttribute('alt') || '') : '';
           candTitle = (cEl.getAttribute('title') || imgAlt || cEl.textContent || '').trim();
         }
         var lines = candTitle.split('\\n').map(function(s) { return s.trim(); }).filter(function(s) {
@@ -392,14 +401,16 @@ const coreChallengeHeartbeatJs = `
         candTitle = lines[0] || candTitle;
         if (!candTitle || candTitle.length < 2) continue;
 
-        var candLower = normText(candTitle + ' ' + fullUrl);
+        seenCandUrls[fullUrl] = true;
+        var candCombinedForCheck = candTitle + ' ' + cardMetaText + ' ' + fullUrl;
+        var candLower = normText(candCombinedForCheck);
 
         // Explicit Special / OVA markers that ALWAYS qualify as SPECIAL
         var isExplicitSpecial = (
           /\\bozel\\s*bolum\\b/i.test(candLower) ||
           /\\bspecial\\s*episode\\b/i.test(candLower) ||
-          /\\b(?:ova|oad|ona)\\b/i.test(candLower) ||
-          /[-_](?:ova|oad|ona|recap|offline|chibi|omake)[-_]/i.test(candLower) ||
+          /\\b(?:ova|oad)\\b/i.test(candLower) ||
+          /[-_](?:ova|oad|recap|offline|chibi|omake)[-_]/i.test(candLower) ||
           candLower.indexOf('offline') !== -1 ||
           candLower.indexOf('omake') !== -1 ||
           candLower.indexOf('chibi') !== -1 ||
@@ -448,12 +459,58 @@ const coreChallengeHeartbeatJs = `
         candidates.push({
           url: fullUrl,
           title: candTitle,
+          meta: cardMetaText,
           element: cEl,
           isSpecial: isSpecialCand
         });
       }
 
       if (candidates.length > 0) {
+        // Pinpoint AniList ID verification via in-session /api/anime/{slug} (runs once per catalog page)
+        var targetAniId = parseInt(window.__TARGET_ANILIST_ID || 0, 10) || 0;
+        var targetMalId = parseInt(window.__TARGET_MAL_ID || 0, 10) || 0;
+        if ((targetAniId > 0 || targetMalId > 0) && !window.__catalog_id_verify_started) {
+          window.__catalog_id_verify_started = true;
+          var topVerifyCands = candidates.filter(function(c) { return !c.isSpecial; }).slice(0, 6);
+          Promise.all(topVerifyCands.map(function(c) {
+            var slugM = c.url.match(/\\/anime\\/([^\\/?#]+)/i);
+            if (!slugM) return Promise.resolve(null);
+            return fetch((window.location.origin || 'https://www.tranimeizle.live') + '/api/anime/' + encodeURIComponent(slugM[1]), { credentials: 'include' })
+              .then(function(r) { return r.ok ? r.json() : null; })
+              .then(function(d) {
+                if (!d || !Array.isArray(d.externalLinks)) return null;
+                for (var li = 0; li < d.externalLinks.length; li++) {
+                  var lnk = d.externalLinks[li];
+                  if (!lnk || !lnk.url) continue;
+                  var alM = String(lnk.url).match(/anilist\\.co\\/anime\\/(\\d+)/i);
+                  if (alM && targetAniId > 0 && parseInt(alM[1], 10) === targetAniId) return c;
+                  var malM = String(lnk.url).match(/myanimelist\\.net\\/anime\\/(\\d+)/i);
+                  if (malM && targetMalId > 0 && parseInt(malM[1], 10) === targetMalId) return c;
+                }
+                return null;
+              })
+              .catch(function() { return null; });
+          })).then(function(hits) {
+            var exactHit = hits.find(function(x) { return !!x; });
+            if (exactHit && !window.__pinpoint_navigated) {
+              window.__pinpoint_navigated = true;
+              log('🎯 [NOKTA ATIŞI ANILIST ID] Eşleşme doğrulandı: ' + exactHit.title + ' ➔ ' + exactHit.url, 'success');
+              postMsg({
+                type: 'candidates_extracted',
+                candidates: topVerifyCands.map(function(c) { return { url: c.url, title: c.title }; }),
+                chosen: { url: exactHit.url, title: exactHit.title },
+                targetSeason: window.__TARGET_SEASON || 1,
+                targetPart: window.__TARGET_PART || 1,
+                verifiedById: true
+              });
+              try {
+                window.location.replace(exactHit.url);
+              } catch(e) {
+                window.location.href = exactHit.url;
+              }
+            }
+          }).catch(function() {});
+        }
         var targetFormat = window.__TARGET_FORMAT || 'TV';
         var nonSpecials = candidates.filter(function(c) { return !c.isSpecial; });
         var pool = (targetFormat === 'TV' || targetFormat === 'MOVIE')
@@ -620,8 +677,9 @@ const coreChallengeHeartbeatJs = `
         for (var si = 0; si < pool.length; si++) {
           var cand = pool[si];
           var candTitleNorm = normText(cand.title);
+          var candMetaNorm = normText(cand.meta || '');
           var candUrlNorm = normText(cand.url);
-          var candFull = candTitleNorm + ' ' + candUrlNorm;
+          var candFull = candTitleNorm + ' ' + candMetaNorm + ' ' + candUrlNorm;
 
           // 1. Format filter
           if (cand.isSpecial) continue;
@@ -632,6 +690,28 @@ const coreChallengeHeartbeatJs = `
 
           if (targetFormat === 'TV' && isMovieCand) continue;
           if (targetFormat === 'MOVIE' && hasExplicitOtherSeasonInCand) continue;
+
+          // Exact Romaji/English/Title Pinpoint Match check (bypasses brittle season heuristics!)
+          var isExactPinpoint = false;
+          for (var evi = 0; evi < normTargetVariants.length; evi++) {
+            var ntVar = normTargetVariants[evi];
+            if (ntVar && ntVar.length >= 2 && (candTitleNorm === ntVar || (candMetaNorm && candMetaNorm.indexOf(ntVar) === 0))) {
+              isExactPinpoint = true;
+              break;
+            }
+          }
+
+          if (isExactPinpoint) {
+            var exactScore = 10000;
+            if (window.__TARGET_YEAR && candFull.indexOf(String(window.__TARGET_YEAR)) !== -1) {
+              exactScore += 1500;
+            }
+            if (exactScore > bestScore) {
+              bestScore = exactScore;
+              chosenCand = cand;
+            }
+            continue;
+          }
 
           // 2. Multi-Language Franchise title check
           if (allFranTokenLists.length > 0) {
@@ -709,8 +789,8 @@ const coreChallengeHeartbeatJs = `
           }
           log('🔄 [ARAMA YENİLENİYOR] Hedef sezon/kısım ilk sayfada çıkmadı, doğrudan aranıyor: ' + retryQuery, 'info');
           try {
-            var origin = window.location.origin || 'https://www.tranimeizle.io';
-            var retryUrl = origin + '/arama/' + encodeURIComponent(retryQuery);
+            var origin = window.location.origin || 'https://www.tranimeizle.live';
+            var retryUrl = origin + '/katalog?q=' + encodeURIComponent(retryQuery);
             window.location.replace(retryUrl);
             return;
           } catch(e) {}
@@ -763,16 +843,69 @@ const coreChallengeHeartbeatJs = `
 
     // =========================================================================
     // 🎬 BÖLÜM 4: BÖLÜM İZLEME SAYFASI & VİDEO AKIŞI ÇÖZÜCÜ
-    // (.youtube-wrapper, .videoSource, #sourceList, .fansubSelector)
+    // (Yeni Nuxt tranimeizle.live API + Eski .youtube-wrapper, #sourceList, .fansubSelector)
     // =========================================================================
     var isEpisodeWatchPage = (
-      path.indexOf('-bolum') !== -1 ||
-      path.indexOf('/bolum/') !== -1 ||
-      path.indexOf('bolum-izle') !== -1 ||
-      !!document.querySelector('.videoSource, #sourceList, .fansubSelector, #videoPlayer, .sourceBtn')
+      path.indexOf('/anime/') === -1 &&
+      path.indexOf('/katalog') === -1 &&
+      path.indexOf('/arama') === -1 &&
+      (
+        path.indexOf('-bolum') !== -1 ||
+        path.indexOf('/bolum/') !== -1 ||
+        path.indexOf('bolum-izle') !== -1 ||
+        !!document.querySelector('button[aria-label*="oynatıcısına geç"], button[aria-label*="çeviri grubuna geç"], .videoSource, #sourceList, .fansubSelector, #videoPlayer, .sourceBtn')
+      )
     );
 
-    if (isEpisodeWatchPage && path.indexOf('/arama') === -1) {
+    if (isEpisodeWatchPage) {
+      // 0. Yeni tranimeizle.live API Hızlı Akış Çözücü (/api/episode/{slug} -> /api/watch/{videoId})
+      if (!window.__live_episode_api_tried && !window.__stream_resolved) {
+        var epSlugClean = path.replace(/^\\/+|\\/+$/g, '');
+        if (epSlugClean && epSlugClean.indexOf('/') === -1) {
+          window.__live_episode_api_tried = true;
+          fetch((window.location.origin || 'https://www.tranimeizle.live') + '/api/episode/' + encodeURIComponent(epSlugClean), { credentials: 'include' })
+            .then(function(r) { return r.ok ? r.json() : null; })
+            .then(function(epData) {
+              if (!epData || !Array.isArray(epData.videos) || epData.videos.length === 0 || window.__stream_resolved) return;
+              var prios = window.__FANSUB_PRIORITY || ['TRanimeizle', 'seicode', 'BabaPro Fansub'];
+              var pickVideo = function(pred) {
+                for (var pi = 0; pi < prios.length; pi++) {
+                  var pN = normText(prios[pi]);
+                  for (var vi = 0; vi < epData.videos.length; vi++) {
+                    var v = epData.videos[vi];
+                    var fN = normText(v.fansubName || '');
+                    if (pred(v) && fN && (fN === pN || fN.indexOf(pN) !== -1 || pN.indexOf(fN) !== -1)) return v;
+                  }
+                }
+                for (var vi2 = 0; vi2 < epData.videos.length; vi2++) {
+                  if (pred(epData.videos[vi2])) return epData.videos[vi2];
+                }
+                return null;
+              };
+              var hlsVid = pickVideo(function(v) { return v && v.hls === true; }) ||
+                           pickVideo(function(v) { return v && /aitr/i.test(v.providerName || ''); });
+              if (hlsVid && hlsVid.id) {
+                var allFs = [];
+                for (var afi = 0; afi < epData.videos.length; afi++) {
+                  var fn = epData.videos[afi] && epData.videos[afi].fansubName;
+                  if (fn && allFs.indexOf(fn) === -1) allFs.push(fn);
+                }
+                window.__selectedFansubName = hlsVid.fansubName || null;
+                var watchUrl = (window.location.origin || 'https://www.tranimeizle.live') + '/api/watch/' + hlsVid.id;
+                log('🎯 [AitrVip API] Seçilen Fansub: "' + (hlsVid.fansubName || 'Bilinmiyor') + '" | Mevcut: [' + allFs.join(', ') + ']', 'success');
+                window.__stream_resolved = true;
+                postMsg({
+                  type: 'resolved',
+                  videoUrl: watchUrl,
+                  fansub: hlsVid.fansubName || null,
+                  sourceType: 'tranimeizle_live_hls'
+                });
+              }
+            })
+            .catch(function() {});
+        }
+      }
+
       // 1. Ağ İsteklerini (Fetch & XHR) Dinleme Kancası (Sayfa Ömründe 1 Kez Kurulur)
       if (!window.__network_stream_hooked) {
         window.__network_stream_hooked = true;
@@ -780,6 +913,24 @@ const coreChallengeHeartbeatJs = `
         function checkUrlForStream(rawUrl) {
           if (window.__stream_resolved) return;
           if (!rawUrl || typeof rawUrl !== 'string') return;
+
+          // 1.0. Yeni tranimeizle.live /api/watch/{uuid} veya /w/{token}
+          var watchApiMatch = rawUrl.match(/(https?:\\/\\/[^\\/"'\\s]+)?\\/api\\/watch\\/([a-zA-Z0-9_-]+)/i);
+          if (watchApiMatch) {
+            var wOrigin = watchApiMatch[1] || window.location.origin || 'https://www.tranimeizle.live';
+            var wApiUrl = wOrigin + '/api/watch/' + watchApiMatch[2];
+            log('🎯 [AitrVip] Watch API yakalandı: ' + wApiUrl, 'success');
+            triggerResolvedStream(wApiUrl, 'tranimeizle_live_hls');
+            return;
+          }
+          var wPathMatch = rawUrl.match(/(https?:\\/\\/[^\\/"'\\s]+)?(\\/w\\/[a-zA-Z0-9_-]{20,})(?:\\/v\\d)?/i);
+          if (wPathMatch) {
+            var wOrig = wPathMatch[1] || window.location.origin || 'https://www.tranimeizle.live';
+            var fullWUrl = wOrig + wPathMatch[2];
+            log('🎯 [AitrVip] HLS akışı yakalandı: ' + fullWUrl, 'success');
+            triggerResolvedStream(fullWUrl, 'tranimeizle_live_hls');
+            return;
+          }
 
           // 1.1. AitrVip / Optraco Explorer URL: /explorer/UUID/HASH
           var expMatch = rawUrl.match(/(https?:\\/\\/[^\\/"'\\s]+)?\\/explorer\\/([a-zA-Z0-9_-]+)\\/([a-zA-Z0-9_-]+)[^\\s"']*/i);
@@ -1014,17 +1165,80 @@ const coreChallengeHeartbeatJs = `
     // 📺 BÖLÜM 3: ANİME DETAY SAYFASI & ÇOKLU SAYFALAMA / BÖLÜM ÇIKARICI
     // =========================================================================
     var isAnimeDetailPage = (
-      path.indexOf('/anime/') !== -1 ||
-      path.indexOf('-izle') !== -1 ||
-      !!document.querySelector('.animeDetail-items, .episode-li, .playlist-title, #episodes, .flx-block[data-href*="bolum"], a[href*="-bolum"]')
+      path.indexOf('/katalog') === -1 &&
+      path.indexOf('/arama') === -1 &&
+      (
+        path.indexOf('/anime/') !== -1 ||
+        path.indexOf('-izle') !== -1 ||
+        !!document.querySelector('a.ep-tile[data-slug], a.ep-card[data-slug], a[data-slug], .animeDetail-items, .episode-li, .playlist-title, #episodes, .flx-block[data-href*="bolum"], a[href*="-bolum"]')
+      )
     );
 
-    if (isAnimeDetailPage && path.indexOf('/arama') === -1 && !isEpisodeWatchPage) {
+    if (isAnimeDetailPage && !isEpisodeWatchPage) {
       window.__all_extracted_episodes = window.__all_extracted_episodes || {};
       var targetFormat = window.__TARGET_FORMAT || 'TV';
 
-      // 1. DOM Üzerindeki Görünür Bölümleri Çıkar (.animeDetail-items, .episode-li, li.episodeBtn)
+      // 0. Yeni tranimeizle.live JSON API: /api/anime/{slug}/episodes?limit=3000 (Tek seferde 100% gerçek slug listesi!)
+      var detailSlugMatch = path.match(/\\/anime\\/([^\\/?#]+)/i);
+      if (detailSlugMatch && detailSlugMatch[1] && !window.__api_episodes_fetched) {
+        window.__api_episodes_fetched = true;
+        var animeSlug = detailSlugMatch[1];
+        fetch((window.location.origin || 'https://www.tranimeizle.live') + '/api/anime/' + encodeURIComponent(animeSlug) + '/episodes?limit=3000', { credentials: 'include' })
+          .then(function(r) { return r.ok ? r.json() : null; })
+          .then(function(json) {
+            var apiItems = (json && Array.isArray(json.items)) ? json.items : (Array.isArray(json) ? json : []);
+            if (apiItems.length > 0) {
+              window.__api_episodes_loaded = true;
+              var orig = window.location.origin || 'https://www.tranimeizle.live';
+              var parsedApiEps = [];
+              for (var ai = 0; ai < apiItems.length; ai++) {
+                var it = apiItems[ai];
+                if (!it || !it.slug) continue;
+                var n = parseInt(it.number, 10);
+                if (isNaN(n) || n <= 0) continue;
+                var lSlug = String(it.slug).toLowerCase();
+                if (lSlug.indexOf('ozel-bolum') !== -1 || /[-_](?:ova|oad|ona|sp)[-_]/i.test(lSlug)) continue;
+                var epUrl = orig + '/' + String(it.slug).replace(/^\\/+/, '');
+                var epThumb = it.thumbnailUrl ? (it.thumbnailUrl.indexOf('http') === 0 ? it.thumbnailUrl : orig + (it.thumbnailUrl.indexOf('/') === 0 ? '' : '/') + it.thumbnailUrl) : '';
+                var epTitle = (it.naming && (it.naming.titleEn || it.naming.titleRomaji)) || it.title || (n + '. Bölüm');
+                var epItem = {
+                  number: n,
+                  title: epTitle,
+                  url: epUrl,
+                  slug: it.slug,
+                  thumbnail: epThumb,
+                  release_date: '',
+                  fromApi: true
+                };
+                window.__all_extracted_episodes[n] = epItem;
+                parsedApiEps.push(epItem);
+              }
+              parsedApiEps.sort(function(x, y) { return x.number - y.number; });
+              if (parsedApiEps.length > 0) {
+                window.__episodes_sent_url = window.location.href;
+                window.__episodes_sent_count = parsedApiEps.length;
+                window.__episodes_sent = true;
+                log('🎉 API üzerinden ' + parsedApiEps.length + ' adet gerçek bölüm çıkarıldı!', 'success');
+                postMsg({
+                  type: 'episodes_extracted',
+                  episodes: parsedApiEps.slice(0, window.__SCRAPE_BATCH_LIMIT || 50),
+                  allEpisodes: parsedApiEps,
+                  count: Math.min(parsedApiEps.length, window.__SCRAPE_BATCH_LIMIT || 50),
+                  total: parsedApiEps.length,
+                  url: window.location.href,
+                  fromApi: true
+                });
+              }
+            }
+          })
+          .catch(function() {});
+      }
+
+      if (window.__api_episodes_loaded) return;
+
+      // 1. DOM Üzerindeki Görünür Bölümleri Çıkar (Yeni Nuxt .ep-tile / .ep-card + eski .animeDetail-items)
       var items = document.querySelectorAll(
+        'a.ep-tile[data-slug], a.ep-card[data-slug], a[data-slug], ' +
         '.animeDetail-items li, .episode-li, li.episodeBtn, li[data-slug], ' +
         '.flx-block[data-href], .flx-block a, a[href*="-bolum"], a[href*="/bolum/"], ' +
         '.episodes li, .episodes a, #episodes li, #episodes a, .playlist li, .playlist a'
@@ -1040,32 +1254,35 @@ const coreChallengeHeartbeatJs = `
         var el = items[i];
         var a = el.tagName === 'A' ? el : el.querySelector('a');
         var rawHref = '';
-        if (a) {
+        var dataSlugAttr = el.getAttribute('data-slug') || (a ? a.getAttribute('data-slug') : '');
+        if (dataSlugAttr) {
+          rawHref = dataSlugAttr.indexOf('/') === 0 ? dataSlugAttr : ('/' + dataSlugAttr);
+        } else if (a) {
           rawHref = a.getAttribute('href') || a.href || '';
         } else {
-          var slug = el.getAttribute('data-slug') || el.getAttribute('data-href');
+          var slug = el.getAttribute('data-href');
           if (slug) {
             rawHref = slug.indexOf('/') === 0 ? slug : ('/' + slug);
           }
         }
 
         if (!rawHref) continue;
-        var fullHref = rawHref.indexOf('http') === 0 ? rawHref : (window.location.origin || 'https://www.tranimeizle.io') + (rawHref.indexOf('/') === 0 ? '' : '/') + rawHref;
-        if (fullHref.indexOf('/kategori') !== -1 || fullHref.indexOf('/arama') !== -1 || fullHref.indexOf('/tag') !== -1) continue;
+        var fullHref = rawHref.indexOf('http') === 0 ? rawHref : (window.location.origin || 'https://www.tranimeizle.live') + (rawHref.indexOf('/') === 0 ? '' : '/') + rawHref;
+        if (fullHref.indexOf('/kategori') !== -1 || fullHref.indexOf('/arama') !== -1 || fullHref.indexOf('/katalog') !== -1 || fullHref.indexOf('/tag') !== -1) continue;
 
         var isMovieLink = fullHref.indexOf('filmi-izle') !== -1 ||
                           fullHref.indexOf('film-izle') !== -1 ||
                           fullHref.indexOf('movie-izle') !== -1 ||
                           fullHref.indexOf('tek-parca') !== -1 ||
                           fullHref.indexOf('-filmi') !== -1;
-        var isBolumLink = fullHref.indexOf('-bolum') !== -1 || fullHref.indexOf('/bolum/') !== -1 || fullHref.indexOf('bolum') !== -1;
+        var isBolumLink = Boolean(dataSlugAttr) || fullHref.indexOf('-bolum') !== -1 || fullHref.indexOf('/bolum/') !== -1 || fullHref.indexOf('bolum') !== -1;
         if (!isBolumLink && !isMovieLink) continue;
 
-        var titleEl = el.querySelector('.etitle span, p.title span, .title span, .etitle, p.title, .title, h4, span') || (a ? a.querySelector('.etitle span, p.title span, .title span, .etitle, p.title, .title, h4, span') : null);
-        var imgEl = el.querySelector('.imgContainer img, img.thumb, img') || (a ? a.querySelector('.imgContainer img, img.thumb, img') : null);
-        var dateEl = el.querySelector('.etitle small.author, p.title small.author, small.author, .author') || (a ? a.querySelector('.etitle small.author, p.title small.author, small.author, .author') : null);
+        var titleEl = el.querySelector('.ep-title, .etitle span, p.title span, .title span, .etitle, p.title, .title, h4, span') || (a ? a.querySelector('.ep-title, .etitle span, p.title span, .title span, .etitle, p.title, .title, h4, span') : null);
+        var imgEl = el.querySelector('.ep-thumb img, .imgContainer img, img.thumb, img') || (a ? a.querySelector('.ep-thumb img, .imgContainer img, img.thumb, img') : null);
+        var dateEl = el.querySelector('.ep-aired, .etitle small.author, p.title small.author, small.author, .author') || (a ? a.querySelector('.ep-aired, .etitle small.author, p.title small.author, small.author, .author') : null);
 
-        var epTitle = titleEl ? (titleEl.textContent || '').trim() : (a ? (a.textContent || '').trim() : (el.textContent || '').trim());
+        var epTitle = (el.getAttribute('title') || (titleEl ? (titleEl.textContent || '').trim() : (a ? (a.textContent || '').trim() : (el.textContent || '').trim()))).trim();
         var epThumb = imgEl ? (imgEl.getAttribute('src') || imgEl.src || '') : '';
         var epDate = dateEl ? (dateEl.textContent || '').replace(/\\s+/g, ' ').trim() : '';
 
@@ -1093,11 +1310,14 @@ const coreChallengeHeartbeatJs = `
           continue;
         }
 
+        var epNumEl = el.querySelector('.ep-num, span');
+        var epNumText = epNumEl ? (epNumEl.textContent || '').trim() : '';
         var epMatch = fullHref.match(/[-_](\\d+)[-_]bolum/i) ||
                       fullHref.match(/bolum[-_](\\d+)/i) ||
                       fullHref.match(/[-_](\\d+)-bolum-izle/i) ||
                       epTitle.match(/(\\d+)\\.\\s*Bölüm/i) ||
-                      epTitle.match(/Bölüm\\s*(\\d+)/i);
+                      epTitle.match(/Bölüm\\s*(\\d+)/i) ||
+                      (/^\\d+$/.test(epNumText) ? [epNumText, epNumText] : null);
         var epNum = epMatch ? parseInt(epMatch[1], 10) : (isMovieLink || targetFormat === 'MOVIE' ? 1 : null);
         if (!epNum || isNaN(epNum) || epNum <= 0) continue;
 

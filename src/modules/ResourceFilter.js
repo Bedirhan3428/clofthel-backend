@@ -104,10 +104,13 @@ export function shouldBlockNetworkRequest(url) {
     }
   }
 
-  // 3. Main HTML navigation pages on tranimeizle are NEVER blocked
+  // 3. Main HTML navigation & API endpoints on tranimeizle are NEVER blocked
   if (lowerUrl.includes('tranimeizle.') && (
     lowerUrl.includes('/anime/') ||
     lowerUrl.includes('/arama/') ||
+    lowerUrl.includes('/katalog') ||
+    lowerUrl.includes('/api/') ||
+    lowerUrl.includes('/w/') ||
     lowerUrl.includes('-izle') ||
     lowerUrl.includes('-bolum') ||
     lowerUrl.includes('/bolum/') ||

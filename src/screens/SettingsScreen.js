@@ -10,15 +10,16 @@ import {
   Modal,
   Linking,
   Platform,
-  BackHandler
+  BackHandler,
+  StatusBar,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { LinearGradient } from 'expo-linear-gradient';
-import { COLORS, SPACING, FONT_SIZES, FONT_WEIGHTS, BORDER_RADIUS, SHADOWS } from '../constants/theme';
+import { COLORS, SPACING, FONT_WEIGHTS, BORDER_RADIUS } from '../constants/theme';
 import { APP_VERSION } from '../constants/config';
 import { checkAppUpdate } from '../services/api';
+import { checkAndFetchOtaUpdate, applyDownloadedOtaUpdate, getOtaMeta } from '../services/otaUpdateService';
 import { AuthContext } from '../context/AuthContext';
 import { useAlert } from '../context/AlertContext';
 import { getPlayerPreferences, savePlayerPreferences, DEFAULT_PREFERENCES } from '../utils/preferences';
@@ -33,29 +34,24 @@ const POLICY_DATA = {
       {
         number: '01',
         title: 'Hizmetin Kapsamı',
-        content: 'Clofthel, kullanıcıların anime keşfetmesini, özel listeler oluşturmasını, izleme geçmişini takip etmesini ve yapay zeka tabanlı öneriler almasını sağlayan modern bir anime platformudur.'
+        content: 'Clofthel, kullanıcıların anime keşfetmesini, özel listeler oluşturmasını, izleme geçmişini takip etmesini ve yapay zeka tabanlı öneriler almasını sağlayan bir anime platformudur.',
       },
       {
         number: '02',
         title: 'Kullanıcı Sorumlulukları',
-        content: '• Uygulama yasadışı, hileli veya topluluk kurallarına aykırı amaçlarla kullanılamaz.\n• Tersine mühendislik, kaynak kodlarını kırma (decompile) ve sunucu güvenliğini tehdit edici eylemlerde bulunulamaz.\n• Sunucularımıza aşırı yük bindirecek bot, script veya izinsiz veri kazıma araçları kullanılamaz. İhlal durumunda hesap ve IP adresi engellenir.'
+        content: '• Uygulama yasadışı, hileli veya topluluk kurallarına aykırı amaçlarla kullanılamaz.\n• Tersine mühendislik ve sunucu güvenliğini tehdit edici eylemlerde bulunulamaz.\n• Sunuculara aşırı yük bindirecek bot veya izinsiz veri kazıma araçları kullanılamaz.',
       },
       {
         number: '03',
         title: 'Fikri Mülkiyet ve İçerikler',
-        content: 'Clofthel yazılım mimarisi, tasarımı ve kod tabanı bize aittir.\nUygulama içerisindeki afişler, açıklamalar ve metadata bilgileri Kitsu, AniList ve kamuya açık kaynaklardan temin edilmektedir. Clofthel bu üçüncü parti içerikler üzerinde telif hakkı iddia etmez.'
+        content: 'Uygulama içerisindeki afişler, açıklamalar ve metadata bilgileri Kitsu, AniList ve kamuya açık kaynaklardan temin edilmektedir.',
       },
       {
         number: '04',
-        title: 'Hesap Askıya Alma ve Silme',
-        content: 'Hizmet şartlarının veya güvenlik politikalarının ihlali durumunda, Clofthel ön bildirimde bulunmaksızın hesabı dondurma veya kalıcı olarak silme hakkını saklı tutar.'
-      },
-      {
-        number: '05',
         title: 'Sorumluluk Reddi',
-        content: 'Hizmet "olduğu gibi" sağlanır. Bakım, güncelleme veya sunucu kaynaklı geçici kesintilerden ya da kullanıcı kaynaklı veri kayıplarından platform sorumlu tutulamaz.'
-      }
-    ]
+        content: 'Hizmet "olduğu gibi" sağlanır. Bakım veya sunucu kaynaklı geçici kesintilerden platform sorumlu tutulamaz.',
+      },
+    ],
   },
   privacy: {
     title: 'Gizlilik Politikası',
@@ -65,88 +61,105 @@ const POLICY_DATA = {
       {
         number: '01',
         title: 'Toplanan Veriler',
-        content: '• Hesap Bilgileri: Kullanıcı adı, e-posta adresi ve şifre (kriptolanmış şekilde saklanır).\n• Kullanım Verileri: Favori animeler, izleme geçmişi, oluşturulan listeler ve oynatıcı tercihleri.\n• Cihaz Verileri: Cihaz işletim sistemi, uygulama sürümü ve bildirim token\'ı.'
+        content: '• Hesap Bilgileri: Kullanıcı adı, e-posta adresi ve şifrelenmiş parola.\n• Kullanım Verileri: Favori animeler, izleme geçmişi, özel listeler ve oynatıcı tercihleri.',
       },
       {
         number: '02',
-        title: 'Verilerin Kullanım Amacı',
-        content: '• Uygulama hizmetlerini sunmak ve cihazlar arasında senkronize etmek.\n• Yapay zeka anime asistanı ile size en uygun içerikleri önermek.\n• Güvenliği sağlamak, hesap kurtarma işlemlerini yönetmek ve siber saldırıları önlemek.'
+        title: 'Veri Güvenliği',
+        content: 'Şifreler bcrypt ile korunur; istemci-sunucu iletişimi HTTPS ve HMAC-SHA256 imzaları ile güvence altındadır. Veriler üçüncü taraflara satılmaz.',
       },
       {
         number: '03',
-        title: 'Veri Güvenliği ve Şifreleme',
-        content: '• Şifreleriniz sunucularda asla düz metin olarak tutulmaz; güçlü bcrypt algoritmaları ile tuzlanarak korunur.\n• İstemci ile sunucu arasındaki tüm iletişim SSL/HTTPS ve dinamik HMAC-SHA256 imzaları ile şifrelenir.\n• Kişisel verileriniz asla reklam şirketlerine satılmaz veya pazarlama amacıyla paylaşılmaz.'
-      },
-      {
-        number: '04',
         title: 'Kullanıcı Hakları',
-        content: 'Dilediğiniz zaman hesap bilgilerinizi güncelleyebilir veya hesabınızı silebilirsiniz. Hesap silindiğinde tüm kişisel verileriniz ve izleme geçmişiniz geri döndürülemez biçimde temizlenir.'
-      }
-    ]
+        content: 'Hesap bilgilerinizi dilediğiniz zaman güncelleyebilir veya hesabınızı kalıcı olarak silebilirsiniz.',
+      },
+    ],
   },
   security: {
     title: 'Güvenlik Politikası',
-    tag: 'Sistem Mimarisi',
+    tag: 'Güvenlik',
     url: 'https://clofthel.com.tr/security-policy',
     sections: [
       {
         number: '01',
-        title: 'Zero Hardcoded Secrets Mimarisi',
-        content: 'Uygulamanın kaynak kodunda veya istemci paketlerinde hassas veritabanı şifreleri ya da sunucu sırları çıplak metin olarak bulunmaz.'
+        title: 'İstek Doğrulama',
+        content: 'API istekleri zaman damgası ve tekil anahtarlarla imzalanır.',
       },
       {
         number: '02',
-        title: 'HMAC İstek Doğrulama',
-        content: 'Her API isteği dinamik zaman damgası ve benzersiz anahtarlarla imzalanır. Tekrar oynatma (replay attack) ve araya girme (MitM) saldırıları anında filtrelenir.'
+        title: 'Güvenlik Bildirimi',
+        content: 'Tespit edilen güvenlik açıklarını destek ekibimize doğrudan bildirebilirsiniz.',
       },
-      {
-        number: '03',
-        title: 'Güvenlik Açığı Bildirimi',
-        content: 'Sistemde herhangi bir potansiyel güvenlik açığı tespit ederseniz, lütfen bunu kamuya açıklamadan önce doğrudan destek ekibimize bildiriniz. Bildirimler hızla incelenip yamalanır.'
-      }
-    ]
+    ],
   },
   dmca: {
-    title: 'Telif Hakkı & DMCA Bildirimi',
+    title: 'Telif Hakkı & DMCA',
     tag: 'Telif Hakları',
     url: 'https://clofthel.com.tr',
     sections: [
       {
         number: '01',
         title: 'Telif Hakları Uyarısı',
-        content: 'Clofthel, sunucularında herhangi bir video veya medya dosyası barındırmaz. Uygulama, internet üzerindeki kamuya açık kaynaklardan içerik bağlantılarını derleyen bir arama ve keşif arayüzüdür.'
+        content: 'Clofthel sunucularında video veya medya dosyası barındırmaz; kamuya açık kaynaklardan içerik bağlantılarını listeler.',
       },
       {
         number: '02',
-        title: 'DMCA & Telif İhlali Bildirimi',
-        content: 'Telif hakkı sahibiyseniz veya yetkili temsilcisiyseniz ve bir içeriğin kaldırılmasını talep ediyorsanız, telif belgesiyle birlikte telif@clofthel.com.tr adresine başvurabilirsiniz. İlgili bağlantılar incelenip 48 saat içerisinde sistemden kaldırılacaktır.'
-      }
-    ]
-  }
+        title: 'Kaldırma Talebi',
+        content: 'Telif ihlali bildirimlerinizi telif@clofthel.com.tr adresine iletebilirsiniz; ilgili bağlantılar 48 saat içinde kaldırılır.',
+      },
+    ],
+  },
 };
+
+const SKIP_INTERVAL_OPTIONS = [5, 10, 15, 30, 85];
+const SPEED_OPTIONS = [0.5, 1.0, 1.25, 1.5, 2.0, 3.0];
+const BUTTON_SIZE_OPTIONS = [
+  { label: 'Küçük', value: 'small' },
+  { label: 'Normal', value: 'medium' },
+  { label: 'Büyük', value: 'large' },
+];
+const ASPECT_MODE_OPTIONS = [
+  { label: 'Orijinal', value: 'contain' },
+  { label: 'Doldur', value: 'cover' },
+];
+const CLARITY_OPTIONS = [
+  { label: 'Kapalı', value: 'off' },
+  { label: 'Performans', value: 'performance' },
+  { label: 'Dengeli', value: 'balanced' },
+  { label: 'AI Native', value: 'ai-native' },
+];
+const AVAILABLE_FANSUBS = [
+  'TRanimeizle',
+  'seicode',
+  'BabaPro Fansub',
+  'TAÇE',
+  'FGL Çeviri',
+  'Anisekai',
+  'Tempura',
+  'Aoi Fansub',
+  'Animeou',
+  'Puzzle',
+];
 
 export default function SettingsScreen({ navigation }) {
   const { user, logout } = useContext(AuthContext);
   const { showAlert } = useAlert();
 
-  // Parent-Child View Controller
-  // null: Parent Menu | 'account' | 'player' | 'info' | 'legal'
   const [currentSection, setCurrentSection] = useState(null);
-
   const [preferences, setPreferences] = useState(DEFAULT_PREFERENCES);
   const [loadingPrefs, setLoadingPrefs] = useState(true);
   const [isCheckingUpdate, setIsCheckingUpdate] = useState(false);
   const [isClearingCache, setIsClearingCache] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
-
-  // Policy Detail Modal
   const [selectedPolicyKey, setSelectedPolicyKey] = useState(null);
 
   useEffect(() => {
-    loadPreferences();
+    getPlayerPreferences()
+      .then((prefs) => setPreferences(prefs))
+      .catch(() => {})
+      .finally(() => setLoadingPrefs(false));
   }, []);
 
-  // Android Back button handler: return from child to parent first
   useEffect(() => {
     const onBackPress = () => {
       if (selectedPolicyKey) {
@@ -159,106 +172,110 @@ export default function SettingsScreen({ navigation }) {
       }
       return false;
     };
-
     const sub = BackHandler.addEventListener('hardwareBackPress', onBackPress);
     return () => sub.remove();
   }, [currentSection, selectedPolicyKey]);
 
-  const loadPreferences = async () => {
-    try {
-      const prefs = await getPlayerPreferences();
-      setPreferences(prefs);
-    } catch (err) {
-      console.warn('[SettingsScreen] Preferences load error:', err);
-    } finally {
-      setLoadingPrefs(false);
-    }
-  };
-
   const updatePreference = async (key, value) => {
-    if (!preferences) return;
     const updated = { ...preferences, [key]: value };
     setPreferences(updated);
     await savePlayerPreferences(updated);
   };
 
   const handleResetPreferences = () => {
-    showAlert(
-      'Varsayılanlara Dön',
-      'Tüm oynatıcı ayarlarınız varsayılan değerlere sıfırlanacaktır. Emin misiniz?',
-      [
-        { text: 'İptal', style: 'cancel' },
-        {
-          text: 'Sıfırla',
-          style: 'destructive',
-          onPress: async () => {
-            setPreferences(DEFAULT_PREFERENCES);
-            await savePlayerPreferences(DEFAULT_PREFERENCES);
-            showAlert('Başarılı', 'Oynatıcı ayarları varsayılan değerlere döndürüldü.');
-          }
-        }
-      ]
-    );
+    showAlert('Varsayılanlara Dön', 'Tüm oynatıcı ayarları sıfırlansın mı?', [
+      { text: 'İptal', style: 'cancel' },
+      {
+        text: 'Sıfırla',
+        style: 'destructive',
+        onPress: async () => {
+          setPreferences(DEFAULT_PREFERENCES);
+          await savePlayerPreferences(DEFAULT_PREFERENCES);
+        },
+      },
+    ]);
   };
 
-  const handleClearCache = async () => {
-    showAlert(
-      'Önbelleği Temizle',
-      'Geçici arama önbelleği, sayfa önbellekleri ve hafızadaki video kayıtları temizlenecektir. Oturumunuz açık kalacaktır.',
-      [
-        { text: 'Vazgeç', style: 'cancel' },
-        {
-          text: 'Temizle',
-          onPress: async () => {
-            setIsClearingCache(true);
-            try {
-              const allKeys = await AsyncStorage.getAllKeys();
-              const keysToRemove = allKeys.filter(k => 
-                !k.includes('userToken') && 
+  const handleClearCache = () => {
+    showAlert('Önbelleği Temizle', 'Geçici önbellek temizlensin mi? Oturumunuz açık kalır.', [
+      { text: 'Vazgeç', style: 'cancel' },
+      {
+        text: 'Temizle',
+        onPress: async () => {
+          setIsClearingCache(true);
+          try {
+            const allKeys = await AsyncStorage.getAllKeys();
+            const keysToRemove = allKeys.filter(
+              (k) =>
+                !k.includes('userToken') &&
                 !k.includes('hasAcceptedLegal') &&
-                !k.includes('@clofthel_player_preferences')
-              );
-              if (keysToRemove.length > 0) {
-                await AsyncStorage.multiRemove(keysToRemove);
-              }
-              showAlert('Başarılı ✨', `Önbellek temizlendi. ${keysToRemove.length} geçici girdi silindi.`);
-            } catch (err) {
-              showAlert('Hata', 'Önbellek temizlenirken bir sorun oluştu.');
-            } finally {
-              setIsClearingCache(false);
+                !k.includes('@clofthel_player_preferences') &&
+                !k.includes('@clofthel_continue_watching')
+            );
+            if (keysToRemove.length > 0) {
+              await AsyncStorage.multiRemove(keysToRemove);
             }
+            showAlert('Tamamlandı', `${keysToRemove.length} geçici kayıt temizlendi.`);
+          } catch {
+            showAlert('Hata', 'Önbellek temizlenemedi.');
+          } finally {
+            setIsClearingCache(false);
           }
-        }
-      ]
-    );
+        },
+      },
+    ]);
   };
 
   const handleCheckUpdate = async () => {
     setIsCheckingUpdate(true);
     try {
+      // 1. Önce Expo OTA güncellemesini kontrol et ve indir
+      const otaRes = await checkAndFetchOtaUpdate();
+      if (otaRes?.downloaded) {
+        showAlert(
+          'Güncelleme İndirildi',
+          'Yeni sürüm hazır. Uygulamak için yeniden başlatılsın mı?',
+          [
+            { text: 'Sonra', style: 'cancel' },
+            {
+              text: 'Yeniden Başlat',
+              onPress: () => applyDownloadedOtaUpdate(),
+            },
+          ]
+        );
+        return;
+      }
+
+      // 2. Native APK sürümünü kontrol et
       const res = await checkAppUpdate();
-      if (res && res.success && res.latestVersion) {
-        if (res.latestVersion !== APP_VERSION) {
+      if (res && res.success && res.latestVersion && res.latestVersion !== APP_VERSION) {
+        const isOlder = (curr, latest) => {
+          const c = curr.split('.').map(Number);
+          const l = latest.split('.').map(Number);
+          for (let i = 0; i < Math.max(c.length, l.length); i++) {
+            if ((c[i] || 0) < (l[i] || 0)) return true;
+            if ((c[i] || 0) > (l[i] || 0)) return false;
+          }
+          return false;
+        };
+        if (isOlder(APP_VERSION, res.latestVersion)) {
           showAlert(
-            'Yeni Sürüm Mevcut! 🚀',
-            `Güncel Sürüm: ${res.latestVersion}\nMevcut Sürüm: ${APP_VERSION}\n\nYenilikler:\n${res.releaseNotes || 'Performans iyileştirmeleri ve hata düzeltmeleri yapıldı.'}`,
+            'Yeni Sürüm Mevcut',
+            `Güncel Sürüm: ${res.latestVersion}\n${res.releaseNotes || ''}`,
             [
               { text: 'Kapat', style: 'cancel' },
               {
                 text: 'Güncelle',
-                onPress: () => {
-                  if (res.updateUrl) Linking.openURL(res.updateUrl);
-                }
-              }
+                onPress: () => res.updateUrl && Linking.openURL(res.updateUrl),
+              },
             ]
           );
-        } else {
-          showAlert('Güncel 🎉', `Clofthel v${APP_VERSION} en son sürümdedir.`);
+          return;
         }
-      } else {
-        showAlert('Bilgi', `Clofthel v${APP_VERSION} sürümünü kullanıyorsunuz. Uygulama güncel.`);
       }
-    } catch (err) {
+
+      showAlert('Güncel', `Clofthel v${APP_VERSION} güncel.`);
+    } catch {
       showAlert('Hata', 'Güncelleme sunucusuna ulaşılamadı.');
     } finally {
       setIsCheckingUpdate(false);
@@ -266,65 +283,24 @@ export default function SettingsScreen({ navigation }) {
   };
 
   const handleLogoutPress = () => {
-    showAlert(
-      'Çıkış Yap',
-      'Hesabınızdan çıkış yapmak istediğinize emin misiniz?',
-      [
-        { text: 'İptal', style: 'cancel' },
-        {
-          text: 'Çıkış Yap',
-          style: 'destructive',
-          onPress: async () => {
-            await logout();
-            showAlert('Bilgi', 'Başarıyla çıkış yapıldı.');
-          }
-        }
-      ]
-    );
+    showAlert('Çıkış Yap', 'Hesabınızdan çıkış yapmak istediğinize emin misiniz?', [
+      { text: 'İptal', style: 'cancel' },
+      {
+        text: 'Çıkış Yap',
+        style: 'destructive',
+        onPress: async () => {
+          await logout();
+          navigation.replace('Home');
+        },
+      },
+    ]);
   };
 
-  const openExternalLink = (url) => {
-    Linking.openURL(url).catch(() => {
-      showAlert('Hata', 'Bağlantı açılamadı: ' + url);
-    });
-  };
-
-  const skipIntervalOptions = [5, 10, 15, 30, 85];
-  const speedOptions = [0.5, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 5.0];
-  const buttonSizeOptions = [
-    { label: 'Küçük', value: 'small' },
-    { label: 'Normal', value: 'medium' },
-    { label: 'Büyük', value: 'large' }
-  ];
-  const clarityOptions = [
-    { label: 'Kapalı', value: 'off' },
-    { label: 'Performans', value: 'performance' },
-    { label: 'Dengeli', value: 'balanced' },
-    { label: 'AI Native', value: 'ai-native' }
-  ];
-
-  const availableFansubs = [
-    'TRanimeizle',
-    'seicode',
-    'BabaPro Fansub',
-    'TAÇE',
-    'FGL Çeviri',
-    'Anisekai',
-    'Tempura',
-    'Aoi Fansub',
-    'Animeou',
-    'Puzzle'
-  ];
-
-  const platformLabel = Platform.OS === 'web' 
-    ? 'Web Tarayıcı' 
-    : Platform.OS === 'android' 
-      ? 'Android Uygulama' 
-      : 'iOS Uygulama';
+  const platformLabel =
+    Platform.OS === 'web' ? 'Web' : Platform.OS === 'android' ? 'Android' : 'iOS';
 
   const selectedPolicy = selectedPolicyKey ? POLICY_DATA[selectedPolicyKey] : null;
 
-  // Header back action: if in child, go to parent menu; if in parent menu, go back to caller
   const handleHeaderBack = () => {
     if (currentSection !== null) {
       setCurrentSection(null);
@@ -333,569 +309,548 @@ export default function SettingsScreen({ navigation }) {
     }
   };
 
-  // Header Title
   const getHeaderTitle = () => {
     switch (currentSection) {
-      case 'account': return 'Hesap Bilgileri';
-      case 'player': return 'Player Ayarları';
-      case 'info': return 'Uygulama Bilgileri';
-      case 'legal': return 'Politikalar & Yasal';
-      default: return 'Ayarlar';
+      case 'account':
+        return 'Hesap';
+      case 'player':
+        return 'Player Ayarları';
+      case 'info':
+        return 'Uygulama';
+      case 'legal':
+        return 'Politikalar';
+      default:
+        return 'Ayarlar';
     }
   };
 
   return (
     <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
-      {/* ── Top Bar ────────────────────────────────────────── */}
+      <StatusBar barStyle="light-content" backgroundColor={COLORS.bgPrimary} />
+
+      {/* ── Top Bar ─────────────────────────────────── */}
       <View style={styles.header}>
-        <TouchableOpacity 
-          style={styles.backButton} 
-          activeOpacity={0.7}
-          onPress={handleHeaderBack}
-        >
-          <Ionicons name="arrow-back" size={24} color="#FFF" />
+        <TouchableOpacity style={styles.circleBtn} activeOpacity={0.7} onPress={handleHeaderBack}>
+          <Ionicons name="chevron-back" size={22} color={COLORS.textPrimary} />
         </TouchableOpacity>
-        <View style={styles.headerTitleContainer}>
-          <Text style={styles.headerTitle}>{getHeaderTitle()}</Text>
-          {currentSection === null && (
-            <View style={styles.headerBadge}>
-              <Text style={styles.headerBadgeText}>v{APP_VERSION}</Text>
-            </View>
-          )}
-        </View>
-        <View style={{ width: 40 }} />
+        <Text style={styles.headerTitle}>{getHeaderTitle()}</Text>
+        <View style={{ width: 38 }} />
       </View>
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        
-        {/* ══════════════════════════════════════════════════════ */}
-        {/* PARENT VIEW: ANA AYARLAR MENÜSÜ                     */}
-        {/* ══════════════════════════════════════════════════════ */}
+        {/* ══ PARENT MENU ══════════════════════════════ */}
         {currentSection === null && (
-          <View style={styles.parentMenuContainer}>
-            <View style={styles.menuGroupCard}>
-              {/* 1. Hesap Bilgileri */}
-              <TouchableOpacity
-                style={styles.menuRowItem}
-                activeOpacity={0.65}
-                onPress={() => setCurrentSection('account')}
-              >
-                <View style={styles.menuIconBox}>
-                  <Ionicons name="person-outline" size={20} color="#D0D0D8" />
-                </View>
-                <View style={styles.menuRowTextWrapper}>
-                  <Text style={styles.menuRowTitle}>Hesap Bilgileri</Text>
-                  <Text style={styles.menuRowSubtitle} numberOfLines={1}>
-                    {user ? `${user.name || user.email} • Profil ve önbellek` : 'Giriş ve kayıt işlemleri'}
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
-              </TouchableOpacity>
-
-              <View style={styles.menuRowDivider} />
-
-              {/* 2. Player Ayarları */}
-              <TouchableOpacity
-                style={styles.menuRowItem}
-                activeOpacity={0.65}
-                onPress={() => setCurrentSection('player')}
-              >
-                <View style={styles.menuIconBox}>
-                  <Ionicons name="play-outline" size={20} color="#D0D0D8" />
-                </View>
-                <View style={styles.menuRowTextWrapper}>
-                  <Text style={styles.menuRowTitle}>Player Ayarları</Text>
-                  <Text style={styles.menuRowSubtitle} numberOfLines={1}>
-                    Sarma, intro atlama, hız ve kontroller
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
-              </TouchableOpacity>
-
-              <View style={styles.menuRowDivider} />
-
-              {/* 3. Uygulama Bilgileri */}
-              <TouchableOpacity
-                style={styles.menuRowItem}
-                activeOpacity={0.65}
-                onPress={() => setCurrentSection('info')}
-              >
-                <View style={styles.menuIconBox}>
-                  <Ionicons name="information-circle-outline" size={20} color="#D0D0D8" />
-                </View>
-                <View style={styles.menuRowTextWrapper}>
-                  <Text style={styles.menuRowTitle}>Uygulama Bilgileri</Text>
-                  <Text style={styles.menuRowSubtitle} numberOfLines={1}>
-                    v{APP_VERSION} • {platformLabel} • Güncellemeler
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
-              </TouchableOpacity>
-
-              <View style={styles.menuRowDivider} />
-
-              {/* 4. Politikalar & Yasal */}
-              <TouchableOpacity
-                style={styles.menuRowItem}
-                activeOpacity={0.65}
-                onPress={() => setCurrentSection('legal')}
-              >
-                <View style={styles.menuIconBox}>
-                  <Ionicons name="shield-checkmark-outline" size={20} color="#D0D0D8" />
-                </View>
-                <View style={styles.menuRowTextWrapper}>
-                  <Text style={styles.menuRowTitle}>Politikalar & Yasal</Text>
-                  <Text style={styles.menuRowSubtitle} numberOfLines={1}>
-                    Hizmet şartları, gizlilik ve telif hakları
-                  </Text>
-                </View>
-                <Ionicons name="chevron-forward" size={18} color={COLORS.textMuted} />
-              </TouchableOpacity>
-            </View>
+          <View style={styles.groupCard}>
+            {[
+              {
+                key: 'account',
+                icon: 'person-outline',
+                title: 'Hesap',
+                sub: user ? user.name || user.email : 'Giriş yap',
+              },
+              {
+                key: 'player',
+                icon: 'play-outline',
+                title: 'Player Ayarları',
+                sub: `${preferences.skipInterval}sn · ${preferences.defaultSpeed === 1.0 ? '1x' : `${preferences.defaultSpeed}x`} · ${preferences.defaultAspectMode === 'cover' ? 'Doldur' : 'Orijinal'}`,
+              },
+              {
+                key: 'info',
+                icon: 'information-circle-outline',
+                title: 'Uygulama',
+                sub: `v${APP_VERSION} · ${platformLabel}`,
+              },
+              {
+                key: 'legal',
+                icon: 'shield-checkmark-outline',
+                title: 'Politikalar & Yasal',
+                sub: 'Şartlar, gizlilik, DMCA',
+              },
+            ].map((item, idx, arr) => (
+              <React.Fragment key={item.key}>
+                <TouchableOpacity
+                  style={styles.menuRow}
+                  activeOpacity={0.7}
+                  onPress={() => setCurrentSection(item.key)}
+                >
+                  <View style={styles.menuIconWrap}>
+                    <Ionicons name={item.icon} size={19} color={COLORS.textPrimary} />
+                  </View>
+                  <View style={styles.menuTextWrap}>
+                    <Text style={styles.menuTitle}>{item.title}</Text>
+                    <Text style={styles.menuSub} numberOfLines={1}>
+                      {item.sub}
+                    </Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={17} color={COLORS.textMuted} />
+                </TouchableOpacity>
+                {idx < arr.length - 1 && <View style={styles.dividerIndented} />}
+              </React.Fragment>
+            ))}
           </View>
         )}
 
-        {/* ══════════════════════════════════════════════════════ */}
-        {/* CHILD 1: HESAP BİLGİLERİ                             */}
-        {/* ══════════════════════════════════════════════════════ */}
+        {/* ══ CHILD 1: HESAP ═══════════════════════════ */}
         {currentSection === 'account' && (
-          <View style={styles.childContainer}>
+          <>
             {user ? (
-              <View style={styles.profileCard}>
-                <View style={styles.profileRow}>
-                  <View style={styles.avatarWrapper}>
-                    {user?.avatar && user.avatar !== 'no-photo.jpg' && user.avatar.startsWith('http') && !avatarError ? (
-                      <Image 
-                        source={{ uri: user.avatar }} 
-                        style={styles.avatarImage} 
+              <View style={styles.accountCard}>
+                <View style={styles.accountTopRow}>
+                  <View style={styles.avatarBox}>
+                    {user?.avatar &&
+                    user.avatar !== 'no-photo.jpg' &&
+                    user.avatar.startsWith('http') &&
+                    !avatarError ? (
+                      <Image
+                        source={{ uri: user.avatar }}
+                        style={styles.avatarImg}
+                        contentFit="cover"
+                        contentPosition="top"
                         onError={() => setAvatarError(true)}
                       />
                     ) : (
-                      <Text style={styles.avatarLetter}>
+                      <Text style={styles.avatarInitial}>
                         {user?.name ? user.name.charAt(0).toUpperCase() : 'U'}
                       </Text>
                     )}
                   </View>
-                  <View style={styles.profileInfo}>
-                    <Text style={styles.profileName}>{user.name || 'İsimsiz Kullanıcı'}</Text>
-                    <Text style={styles.profileEmail}>{user.email}</Text>
-                    <View style={styles.verifiedBadge}>
-                      <Ionicons name="checkmark-circle" size={14} color={COLORS.success} />
-                      <Text style={styles.verifiedText}>Aktif Üyelik</Text>
-                    </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.accountName} numberOfLines={1}>
+                      {user.name || 'Kullanıcı'}
+                    </Text>
+                    <Text style={styles.accountEmail} numberOfLines={1}>
+                      {user.email}
+                    </Text>
                   </View>
                 </View>
 
-                <View style={styles.cardDivider} />
-
-                <View style={styles.profileActions}>
+                <View style={styles.accountActions}>
                   <TouchableOpacity
-                    style={styles.actionBtnSecondary}
-                    activeOpacity={0.7}
+                    style={styles.pillBtnWhite}
+                    activeOpacity={0.85}
                     onPress={() => navigation.navigate('AccountSettings')}
                   >
-                    <Ionicons name="create-outline" size={17} color="#FFF" style={{ marginRight: 6 }} />
-                    <Text style={styles.actionBtnText}>Bilgileri Düzenle</Text>
+                    <Text style={styles.pillBtnWhiteText}>Düzenle</Text>
                   </TouchableOpacity>
-
                   <TouchableOpacity
-                    style={styles.actionBtnDanger}
-                    activeOpacity={0.7}
+                    style={styles.pillBtnDanger}
+                    activeOpacity={0.75}
                     onPress={handleLogoutPress}
                   >
-                    <Ionicons name="log-out-outline" size={17} color="#FF4D4D" style={{ marginRight: 6 }} />
-                    <Text style={styles.actionBtnTextDanger}>Çıkış Yap</Text>
+                    <Text style={styles.pillBtnDangerText}>Çıkış Yap</Text>
                   </TouchableOpacity>
                 </View>
               </View>
             ) : (
-              <View style={styles.guestCard}>
-                <View style={styles.guestIconCircle}>
-                  <Ionicons name="person-outline" size={26} color={COLORS.textSecondary} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.guestTitle}>Misafir Kullanıcı</Text>
-                  <Text style={styles.guestSubtitle}>İzleme geçmişinizi ve listelerinizi senkronize etmek için giriş yapın.</Text>
-                </View>
+              <View style={styles.accountCard}>
+                <Text style={styles.accountName}>Misafir</Text>
                 <TouchableOpacity
-                  style={styles.guestLoginButton}
-                  activeOpacity={0.8}
+                  style={[styles.pillBtnWhite, { marginTop: 12 }]}
+                  activeOpacity={0.85}
                   onPress={() => navigation.navigate('Login')}
                 >
-                  <Text style={styles.guestLoginText}>Giriş Yap</Text>
+                  <Text style={styles.pillBtnWhiteText}>Giriş Yap</Text>
                 </TouchableOpacity>
               </View>
             )}
 
-            {/* Önbellek ve Veri Yönetimi */}
-            <View style={styles.settingCard}>
-              <View style={styles.settingRow}>
-                <View style={styles.settingTextWrapper}>
-                  <Text style={styles.settingLabel}>Önbellek & Depolama</Text>
-                  <Text style={styles.settingDescription}>
-                    Kayıtlı resim önbelleklerini ve geçici tarama verilerini temizleyerek hafızada yer açar.
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  style={styles.cacheButton}
-                  activeOpacity={0.75}
-                  disabled={isClearingCache}
-                  onPress={handleClearCache}
-                >
-                  {isClearingCache ? (
-                    <ActivityIndicator size="small" color={COLORS.accent} />
-                  ) : (
-                    <>
-                      <Ionicons name="trash-bin-outline" size={16} color={COLORS.accent} style={{ marginRight: 6 }} />
-                      <Text style={styles.cacheButtonText}>Temizle</Text>
-                    </>
-                  )}
-                </TouchableOpacity>
-              </View>
+            <View style={[styles.groupCard, { marginTop: 14 }]}>
+              <TouchableOpacity
+                style={styles.switchRow}
+                activeOpacity={0.75}
+                disabled={isClearingCache}
+                onPress={handleClearCache}
+              >
+                <Text style={styles.rowTitle}>Önbelleği Temizle</Text>
+                {isClearingCache ? (
+                  <ActivityIndicator size="small" color={COLORS.textSecondary} />
+                ) : (
+                  <Ionicons name="trash-outline" size={18} color={COLORS.accent} />
+                )}
+              </TouchableOpacity>
             </View>
-          </View>
+          </>
         )}
 
-        {/* ══════════════════════════════════════════════════════ */}
-        {/* CHILD 2: PLAYER AYARLARI                             */}
-        {/* ══════════════════════════════════════════════════════ */}
+        {/* ══ CHILD 2: PLAYER AYARLARI ═════════════════ */}
         {currentSection === 'player' && (
-          <View style={styles.childContainer}>
+          <>
             {loadingPrefs ? (
-              <View style={styles.loadingBox}>
-                <ActivityIndicator color={COLORS.accent} />
-              </View>
+              <ActivityIndicator size="small" color={COLORS.textSecondary} style={{ marginTop: 30 }} />
             ) : (
               <>
-                {/* Switches (Bitişik Grup) */}
-                <View style={styles.menuGroupCard}>
-                  <View style={styles.settingRowBitisik}>
-                    <View style={styles.settingTextWrapper}>
-                      <Text style={styles.settingLabel}>Çift Dokunarak Sarma</Text>
-                      <Text style={styles.settingDescription}>Ekranın sol/sağ kenarına çift tıklayarak sarar.</Text>
-                    </View>
+                <Text style={styles.groupLabel}>Oynatma</Text>
+                <View style={styles.groupCard}>
+                  <View style={styles.switchRow}>
+                    <Text style={styles.rowTitle}>Çift Dokunarak Sarma</Text>
                     <Switch
-                      value={preferences.doubleTapEnabled}
+                      value={!!preferences.doubleTapEnabled}
                       onValueChange={(val) => updatePreference('doubleTapEnabled', val)}
-                      trackColor={{ false: 'rgba(255,255,255,0.1)', true: COLORS.accent }}
-                      thumbColor="#FFF"
+                      trackColor={{ false: 'rgba(255,255,255,0.12)', true: COLORS.accent }}
+                      thumbColor="#FFFFFF"
                     />
                   </View>
+                  <View style={styles.divider} />
 
-                  <View style={styles.menuRowDividerFull} />
-
-                  <View style={styles.settingRowBitisik}>
-                    <View style={styles.settingTextWrapper}>
-                      <Text style={styles.settingLabel}>Kaydırarak Sarma (Swipe Seek)</Text>
-                      <Text style={styles.settingDescription}>Ekranda parmağınızı yatay kaydırarak sarar.</Text>
-                    </View>
+                  <View style={styles.switchRow}>
+                    <Text style={styles.rowTitle}>Kaydırarak Sarma</Text>
                     <Switch
-                      value={preferences.swipeSeekEnabled}
+                      value={!!preferences.swipeSeekEnabled}
                       onValueChange={(val) => updatePreference('swipeSeekEnabled', val)}
-                      trackColor={{ false: 'rgba(255,255,255,0.1)', true: COLORS.accent }}
-                      thumbColor="#FFF"
+                      trackColor={{ false: 'rgba(255,255,255,0.12)', true: COLORS.accent }}
+                      thumbColor="#FFFFFF"
                     />
                   </View>
+                  <View style={styles.divider} />
 
-                  <View style={styles.menuRowDividerFull} />
-
-                  <View style={styles.settingRowBitisik}>
-                    <View style={styles.settingTextWrapper}>
-                      <Text style={styles.settingLabel}>Otomatik İntro Atlama</Text>
-                      <Text style={styles.settingDescription}>AniSkip ve fansub ofset verisiyle introyu geçer.</Text>
-                    </View>
+                  <View style={styles.switchRow}>
+                    <Text style={styles.rowTitle}>Otomatik İntro Atlama</Text>
                     <Switch
                       value={!!preferences.autoSkipIntro}
                       onValueChange={(val) => updatePreference('autoSkipIntro', val)}
-                      trackColor={{ false: 'rgba(255,255,255,0.1)', true: COLORS.accent }}
-                      thumbColor="#FFF"
+                      trackColor={{ false: 'rgba(255,255,255,0.12)', true: COLORS.accent }}
+                      thumbColor="#FFFFFF"
+                    />
+                  </View>
+                  <View style={styles.divider} />
+
+                  <View style={styles.switchRow}>
+                    <Text style={styles.rowTitle}>Otomatik Sonraki Bölüm</Text>
+                    <Switch
+                      value={preferences.autoNextEpisode !== false}
+                      onValueChange={(val) => updatePreference('autoNextEpisode', val)}
+                      trackColor={{ false: 'rgba(255,255,255,0.12)', true: COLORS.accent }}
+                      thumbColor="#FFFFFF"
                     />
                   </View>
                 </View>
 
-                {/* Sarma Süresi */}
-                <View style={styles.settingCard}>
-                  <Text style={styles.settingLabel}>Sarma Süresi</Text>
-                  <Text style={[styles.settingDescription, { marginBottom: SPACING.md }]}>Geri/ileri sarma butonlarının ve çift dokunmanın atlama süresi.</Text>
-                  <View style={styles.pillContainer}>
-                    {skipIntervalOptions.map((option) => {
-                      const isSelected = preferences.skipInterval === option;
-                      return (
-                        <TouchableOpacity
-                          key={option}
-                          style={[styles.pillButton, isSelected && styles.pillButtonActive]}
-                          activeOpacity={0.7}
-                          onPress={() => updatePreference('skipInterval', option)}
-                        >
-                          <Text style={[styles.pillText, isSelected && styles.pillTextActive]}>{option}sn</Text>
-                        </TouchableOpacity>
-                      );
-                    })}
+                <Text style={styles.groupLabel}>Kontroller & Görünüm</Text>
+                <View style={styles.groupCard}>
+                  <View style={styles.optionBlock}>
+                    <Text style={styles.rowTitle}>Sarma Süresi</Text>
+                    <View style={styles.pillRow}>
+                      {SKIP_INTERVAL_OPTIONS.map((opt) => {
+                        const active = preferences.skipInterval === opt;
+                        return (
+                          <TouchableOpacity
+                            key={opt}
+                            style={[styles.pill, active && styles.pillActive]}
+                            activeOpacity={0.75}
+                            onPress={() => updatePreference('skipInterval', opt)}
+                          >
+                            <Text style={[styles.pillText, active && styles.pillTextActive]}>
+                              {opt}sn
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+                  <View style={styles.divider} />
+
+                  <View style={styles.optionBlock}>
+                    <Text style={styles.rowTitle}>Buton Boyutu</Text>
+                    <View style={styles.pillRow}>
+                      {BUTTON_SIZE_OPTIONS.map((opt) => {
+                        const active = preferences.buttonSize === opt.value;
+                        return (
+                          <TouchableOpacity
+                            key={opt.value}
+                            style={[styles.pill, active && styles.pillActive]}
+                            activeOpacity={0.75}
+                            onPress={() => updatePreference('buttonSize', opt.value)}
+                          >
+                            <Text style={[styles.pillText, active && styles.pillTextActive]}>
+                              {opt.label}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+                  <View style={styles.divider} />
+
+                  <View style={styles.optionBlock}>
+                    <Text style={styles.rowTitle}>Varsayılan Ekran Oranı</Text>
+                    <View style={styles.pillRow}>
+                      {ASPECT_MODE_OPTIONS.map((opt) => {
+                        const active = (preferences.defaultAspectMode || 'contain') === opt.value;
+                        return (
+                          <TouchableOpacity
+                            key={opt.value}
+                            style={[styles.pill, active && styles.pillActive]}
+                            activeOpacity={0.75}
+                            onPress={() => updatePreference('defaultAspectMode', opt.value)}
+                          >
+                            <Text style={[styles.pillText, active && styles.pillTextActive]}>
+                              {opt.label}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
                   </View>
                 </View>
 
-                {/* Buton Boyutu */}
-                <View style={styles.settingCard}>
-                  <Text style={styles.settingLabel}>Oynatıcı Buton Boyutu</Text>
-                  <Text style={[styles.settingDescription, { marginBottom: SPACING.md }]}>Oynatıcı arayüzündeki medya kontrollerinin büyüklüğü.</Text>
-                  <View style={styles.pillContainer}>
-                    {buttonSizeOptions.map((option) => {
-                      const isSelected = preferences.buttonSize === option.value;
-                      return (
-                        <TouchableOpacity
-                          key={option.value}
-                          style={[styles.pillButton, isSelected && styles.pillButtonActive]}
-                          activeOpacity={0.7}
-                          onPress={() => updatePreference('buttonSize', option.value)}
-                        >
-                          <Text style={[styles.pillText, isSelected && styles.pillTextActive]}>{option.label}</Text>
-                        </TouchableOpacity>
-                      );
-                    })}
+                <Text style={styles.groupLabel}>Video</Text>
+                <View style={styles.groupCard}>
+                  <View style={styles.optionBlock}>
+                    <Text style={styles.rowTitle}>Varsayılan Hız</Text>
+                    <View style={styles.pillRow}>
+                      {SPEED_OPTIONS.map((opt) => {
+                        const active = preferences.defaultSpeed === opt;
+                        return (
+                          <TouchableOpacity
+                            key={opt}
+                            style={[styles.pill, active && styles.pillActive]}
+                            activeOpacity={0.75}
+                            onPress={() => updatePreference('defaultSpeed', opt)}
+                          >
+                            <Text style={[styles.pillText, active && styles.pillTextActive]}>
+                              {opt === 1.0 ? '1x' : `${opt}x`}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+                  <View style={styles.divider} />
+
+                  <View style={styles.optionBlock}>
+                    <Text style={styles.rowTitle}>Görüntü Netliği</Text>
+                    <View style={styles.pillRow}>
+                      {CLARITY_OPTIONS.map((opt) => {
+                        const active = preferences.clarityMode === opt.value;
+                        return (
+                          <TouchableOpacity
+                            key={opt.value}
+                            style={[styles.pill, active && styles.pillActive]}
+                            activeOpacity={0.75}
+                            onPress={() => updatePreference('clarityMode', opt.value)}
+                          >
+                            <Text style={[styles.pillText, active && styles.pillTextActive]}>
+                              {opt.label}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
                   </View>
                 </View>
 
-                {/* Varsayılan Hız */}
-                <View style={styles.settingCard}>
-                  <Text style={styles.settingLabel}>Varsayılan Oynatma Hızı</Text>
-                  <Text style={[styles.settingDescription, { marginBottom: SPACING.md }]}>Videoların otomatik olarak başlayacağı oynatma hızı.</Text>
-                  <View style={styles.pillContainer}>
-                    {speedOptions.map((option) => {
-                      const isSelected = preferences.defaultSpeed === option;
-                      return (
-                        <TouchableOpacity
-                          key={option}
-                          style={[styles.pillButton, isSelected && styles.pillButtonActive]}
-                          activeOpacity={0.7}
-                          onPress={() => updatePreference('defaultSpeed', option)}
-                        >
-                          <Text style={[styles.pillText, isSelected && styles.pillTextActive]}>{option === 1.0 ? 'Normal' : `${option}x`}</Text>
-                        </TouchableOpacity>
+                <Text style={styles.groupLabel}>Fansub Önceliği</Text>
+                <View style={styles.groupCard}>
+                  {(() => {
+                    // Build strictly unique 3-slot priority array
+                    const rawPriority =
+                      Array.isArray(preferences.fansubPriority) && preferences.fansubPriority.length > 0
+                        ? [...preferences.fansubPriority]
+                        : [...DEFAULT_PREFERENCES.fansubPriority];
+                    const uniqueSlots = [];
+                    for (let i = 0; i < 3; i++) {
+                      const candidate = rawPriority[i] || DEFAULT_PREFERENCES.fansubPriority[i];
+                      const alreadyUsed = uniqueSlots.some(
+                        (u) => u.toLowerCase() === String(candidate || '').toLowerCase()
                       );
-                    })}
-                  </View>
-                </View>
+                      if (candidate && !alreadyUsed) {
+                        uniqueSlots.push(candidate);
+                      } else {
+                        const fallback =
+                          AVAILABLE_FANSUBS.find(
+                            (f) => !uniqueSlots.some((u) => u.toLowerCase() === f.toLowerCase())
+                          ) || AVAILABLE_FANSUBS[0];
+                        uniqueSlots.push(fallback);
+                      }
+                    }
 
-                {/* Video Netlik / AI Filtre */}
-                <View style={styles.settingCard}>
-                  <Text style={styles.settingLabel}>Video Netlik & AI Filtre Modu</Text>
-                  <Text style={[styles.settingDescription, { marginBottom: SPACING.md }]}>Videoların otomatik olarak başlatılacağı keskinleştirme filtresi düzeyi.</Text>
-                  <View style={styles.pillContainer}>
-                    {clarityOptions.map((option) => {
-                      const isSelected = preferences.clarityMode === option.value;
-                      return (
-                        <TouchableOpacity
-                          key={option.value}
-                          style={[styles.pillButton, isSelected && styles.pillButtonActive]}
-                          activeOpacity={0.7}
-                          onPress={() => updatePreference('clarityMode', option.value)}
-                        >
-                          <Text style={[styles.pillText, isSelected && styles.pillTextActive]}>{option.label}</Text>
-                        </TouchableOpacity>
+                    const handleSelectFansub = (slotIndex, chosenFs) => {
+                      const next = [...uniqueSlots];
+                      next[slotIndex] = chosenFs;
+                      // Ensure later slots never duplicate earlier selections
+                      for (let j = slotIndex + 1; j < 3; j++) {
+                        const usedBefore = next.slice(0, j).map((x) => x.toLowerCase());
+                        if (usedBefore.includes(next[j].toLowerCase())) {
+                          const replacement = AVAILABLE_FANSUBS.find(
+                            (f) => !usedBefore.includes(f.toLowerCase())
+                          );
+                          if (replacement) next[j] = replacement;
+                        }
+                      }
+                      updatePreference('fansubPriority', next);
+                    };
+
+                    return [0, 1, 2].map((slotIndex) => {
+                      const currentPriority = uniqueSlots[slotIndex];
+                      const blockedLower = uniqueSlots
+                        .slice(0, slotIndex)
+                        .map((x) => x.toLowerCase());
+                      const selectableFansubs = AVAILABLE_FANSUBS.filter(
+                        (fs) => !blockedLower.includes(fs.toLowerCase())
                       );
-                    })}
-                  </View>
+                      return (
+                        <React.Fragment key={slotIndex}>
+                          {slotIndex > 0 && <View style={styles.divider} />}
+                          <View style={styles.optionBlock}>
+                            <View style={styles.fansubSlotHeader}>
+                              <Text style={styles.rowTitle}>{slotIndex + 1}. Öncelik</Text>
+                              <Text style={styles.fansubSelected}>{currentPriority}</Text>
+                            </View>
+                            <ScrollView
+                              horizontal
+                              showsHorizontalScrollIndicator={false}
+                              contentContainerStyle={{ gap: 8, paddingRight: 8 }}
+                            >
+                              {selectableFansubs.map((fs) => {
+                                const active = currentPriority.toLowerCase() === fs.toLowerCase();
+                                return (
+                                  <TouchableOpacity
+                                    key={fs}
+                                    style={[styles.pill, active && styles.pillActive]}
+                                    activeOpacity={0.75}
+                                    onPress={() => handleSelectFansub(slotIndex, fs)}
+                                  >
+                                    <Text style={[styles.pillText, active && styles.pillTextActive]}>
+                                      {fs}
+                                    </Text>
+                                  </TouchableOpacity>
+                                );
+                              })}
+                            </ScrollView>
+                          </View>
+                        </React.Fragment>
+                      );
+                    });
+                  })()}
                 </View>
 
-                {/* Fansub Önceliği */}
-                <View style={styles.settingCard}>
-                  <Text style={styles.settingLabel}>Fansub Öncelik Sıralaması</Text>
-                  <Text style={[styles.settingDescription, { marginBottom: SPACING.md }]}>
-                    Bölüm açılırken ilk 3 önceliğinize göre fansub aranır ve otomatik seçilir.
-                  </Text>
-                  {[0, 1, 2].map((slotIndex) => {
-                    const currentPriority = (preferences.fansubPriority && preferences.fansubPriority[slotIndex]) || DEFAULT_PREFERENCES.fansubPriority[slotIndex] || 'TRanimeizle';
-                    return (
-                      <View key={slotIndex} style={{ marginBottom: slotIndex < 2 ? SPACING.md : 0 }}>
-                        <Text style={styles.subSlotLabel}>
-                          <Text style={{ color: COLORS.accent, fontWeight: 'bold' }}>{slotIndex + 1}.</Text> Öncelikli Fansub ({currentPriority})
-                        </Text>
-                        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingVertical: 4 }}>
-                          {availableFansubs.map((fs) => {
-                            const isSelected = currentPriority.toLowerCase() === fs.toLowerCase();
-                            return (
-                              <TouchableOpacity
-                                key={fs}
-                                style={[styles.pillButton, isSelected && styles.pillButtonActive]}
-                                activeOpacity={0.7}
-                                onPress={() => {
-                                  const newPriority = [...(preferences.fansubPriority || DEFAULT_PREFERENCES.fansubPriority)];
-                                  newPriority[slotIndex] = fs;
-                                  updatePreference('fansubPriority', newPriority);
-                                }}
-                              >
-                                <Text style={[styles.pillText, isSelected && styles.pillTextActive]}>{fs}</Text>
-                              </TouchableOpacity>
-                            );
-                          })}
-                        </ScrollView>
-                      </View>
-                    );
-                  })}
-                </View>
-
-                {/* Sıfırla Butonu */}
                 <TouchableOpacity
-                  style={styles.resetPrefsButton}
+                  style={styles.secondaryActionBtn}
                   activeOpacity={0.75}
                   onPress={handleResetPreferences}
                 >
-                  <Ionicons name="refresh-outline" size={17} color={COLORS.accent} style={{ marginRight: 6 }} />
-                  <Text style={styles.resetPrefsText}>Oynatıcı Ayarlarını Varsayılana Sıfırla</Text>
+                  <Ionicons name="refresh-outline" size={16} color={COLORS.textSecondary} />
+                  <Text style={styles.secondaryActionText}>Varsayılanlara Sıfırla</Text>
                 </TouchableOpacity>
               </>
             )}
-          </View>
+          </>
         )}
 
-        {/* ══════════════════════════════════════════════════════ */}
-        {/* CHILD 3: UYGULAMA BİLGİLERİ                         */}
-        {/* ══════════════════════════════════════════════════════ */}
+        {/* ══ CHILD 3: UYGULAMA ════════════════════════ */}
         {currentSection === 'info' && (
-          <View style={styles.childContainer}>
-            <View style={styles.infoCard}>
-              <View style={styles.infoRow}>
-                <Text style={styles.infoKey}>Uygulama Adı</Text>
-                <Text style={styles.infoValHighlight}>Clofthel</Text>
-              </View>
-              <View style={styles.cardDivider} />
-              <View style={styles.infoRow}>
-                <Text style={styles.infoKey}>Mevcut Sürüm</Text>
-                <View style={styles.versionPill}>
-                  <Text style={styles.versionPillText}>v{APP_VERSION}</Text>
-                </View>
-              </View>
-              <View style={styles.cardDivider} />
-              <View style={styles.infoRow}>
-                <Text style={styles.infoKey}>Çalışma Ortamı</Text>
-                <Text style={styles.infoVal}>{platformLabel}</Text>
-              </View>
-              <View style={styles.cardDivider} />
-              <View style={styles.infoRow}>
-                <Text style={styles.infoKey}>Geliştirici</Text>
-                <Text style={styles.infoVal}>Clofthel Core Team</Text>
-              </View>
-              <View style={styles.cardDivider} />
-              <View style={styles.infoRow}>
-                <Text style={styles.infoKey}>Altyapı</Text>
-                <Text style={styles.infoVal}>React Native / Expo 54</Text>
-              </View>
+          <>
+            <View style={styles.groupCard}>
+              {(() => {
+                const ota = getOtaMeta();
+                const rows = [
+                  { k: 'Uygulama', v: 'Clofthel' },
+                  { k: 'Sürüm', v: `v${APP_VERSION}` },
+                  { k: 'Platform', v: platformLabel },
+                  ...(ota.channel ? [{ k: 'Kanal', v: ota.channel }] : []),
+                  ...(ota.updateId ? [{ k: 'Güncelleme', v: ota.updateId.slice(0, 8) }] : []),
+                ];
+                return rows.map((row, idx, arr) => (
+                  <React.Fragment key={row.k}>
+                    <View style={styles.infoRow}>
+                      <Text style={styles.infoKey}>{row.k}</Text>
+                      <Text style={styles.infoVal}>{row.v}</Text>
+                    </View>
+                    {idx < arr.length - 1 && <View style={styles.divider} />}
+                  </React.Fragment>
+                ));
+              })()}
             </View>
 
-            {/* Güncellemeleri Denetle Butonu */}
             <TouchableOpacity
-              style={styles.updateCheckButton}
-              activeOpacity={0.8}
+              style={[styles.pillBtnWhite, { marginTop: 16, height: 44 }]}
+              activeOpacity={0.85}
               disabled={isCheckingUpdate}
               onPress={handleCheckUpdate}
             >
               {isCheckingUpdate ? (
-                <ActivityIndicator size="small" color="#FFF" style={{ marginRight: 8 }} />
+                <ActivityIndicator size="small" color={COLORS.bgPrimary} />
               ) : (
-                <Ionicons name="cloud-download-outline" size={19} color="#D0D0D8" style={{ marginRight: 8 }} />
+                <Text style={styles.pillBtnWhiteText}>Güncellemeleri Denetle</Text>
               )}
-              <Text style={styles.updateButtonText}>
-                {isCheckingUpdate ? 'Kontrol Ediliyor...' : 'Güncellemeleri Denetle'}
-              </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={styles.websiteLinkButton}
+              style={styles.secondaryActionBtn}
               activeOpacity={0.75}
-              onPress={() => openExternalLink('https://clofthel.com.tr')}
+              onPress={() => Linking.openURL('https://clofthel.com.tr').catch(() => {})}
             >
-              <Ionicons name="globe-outline" size={18} color={COLORS.textSecondary} style={{ marginRight: 8 }} />
-              <Text style={styles.websiteLinkText}>clofthel.com.tr Resmi Web Sitesi</Text>
-              <Ionicons name="open-outline" size={16} color={COLORS.textSecondary} style={{ marginLeft: 6 }} />
+              <Ionicons name="globe-outline" size={16} color={COLORS.textSecondary} />
+              <Text style={styles.secondaryActionText}>clofthel.com.tr</Text>
             </TouchableOpacity>
-          </View>
+          </>
         )}
 
-        {/* ══════════════════════════════════════════════════════ */}
-        {/* CHILD 4: POLİTİKALAR & YASAL                         */}
-        {/* ══════════════════════════════════════════════════════ */}
+        {/* ══ CHILD 4: POLİTİKALAR ═════════════════════ */}
         {currentSection === 'legal' && (
-          <View style={styles.childContainer}>
-            <View style={styles.policyListCard}>
-              {[
-                { key: 'terms', title: 'Hizmet Şartları', desc: 'Kullanım koşulları ve kullanıcı sorumlulukları', icon: 'document-text-outline' },
-                { key: 'privacy', title: 'Gizlilik Politikası', desc: 'Kişisel verilerin toplanması ve korunması', icon: 'lock-closed-outline' },
-                { key: 'security', title: 'Güvenlik Politikası', desc: 'HMAC şifreleme ve sistem güvenlik mimarisi', icon: 'shield-outline' },
-                { key: 'dmca', title: 'Telif Hakkı & DMCA', desc: 'Telif hakları bildirimi ve içerik kaldırma süreci', icon: 'alert-circle-outline' }
-              ].map((item, index, arr) => (
-                <React.Fragment key={item.key}>
-                  <TouchableOpacity
-                    style={styles.policyRow}
-                    activeOpacity={0.7}
-                    onPress={() => setSelectedPolicyKey(item.key)}
-                  >
-                    <View style={styles.policyIconBox}>
-                      <Ionicons name={item.icon} size={19} color="#D0D0D8" />
-                    </View>
-                    <View style={{ flex: 1, paddingRight: 8 }}>
-                      <Text style={styles.policyRowTitle}>{item.title}</Text>
-                      <Text style={styles.policyRowDesc}>{item.desc}</Text>
-                    </View>
-                    <Ionicons name="chevron-forward" size={18} color={COLORS.textSecondary} />
-                  </TouchableOpacity>
-                  {index < arr.length - 1 && <View style={styles.cardDivider} />}
-                </React.Fragment>
-              ))}
-            </View>
+          <View style={styles.groupCard}>
+            {[
+              { key: 'terms', title: 'Hizmet Şartları', icon: 'document-text-outline' },
+              { key: 'privacy', title: 'Gizlilik Politikası', icon: 'lock-closed-outline' },
+              { key: 'security', title: 'Güvenlik Politikası', icon: 'shield-outline' },
+              { key: 'dmca', title: 'Telif Hakkı & DMCA', icon: 'alert-circle-outline' },
+            ].map((item, idx, arr) => (
+              <React.Fragment key={item.key}>
+                <TouchableOpacity
+                  style={styles.menuRow}
+                  activeOpacity={0.7}
+                  onPress={() => setSelectedPolicyKey(item.key)}
+                >
+                  <View style={styles.menuIconWrap}>
+                    <Ionicons name={item.icon} size={18} color={COLORS.textPrimary} />
+                  </View>
+                  <Text style={[styles.menuTitle, { flex: 1 }]}>{item.title}</Text>
+                  <Ionicons name="chevron-forward" size={17} color={COLORS.textMuted} />
+                </TouchableOpacity>
+                {idx < arr.length - 1 && <View style={styles.dividerIndented} />}
+              </React.Fragment>
+            ))}
           </View>
         )}
 
-        <View style={{ height: 40 }} />
+        <View style={{ height: 36 }} />
       </ScrollView>
 
-      {/* ── Policy Viewer Modal ────────────────────────────── */}
+      {/* ── Policy Modal Sheet ──────────────────────── */}
       <Modal
         visible={!!selectedPolicy}
         animationType="slide"
-        transparent={true}
+        transparent
         onRequestClose={() => setSelectedPolicyKey(null)}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={styles.modalSheet}>
-            <View style={styles.modalHeader}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.modalTag}>{selectedPolicy?.tag}</Text>
-                <Text style={styles.modalTitle}>{selectedPolicy?.title}</Text>
-              </View>
+        <TouchableOpacity
+          style={styles.sheetOverlay}
+          activeOpacity={1}
+          onPress={() => setSelectedPolicyKey(null)}
+        >
+          <TouchableOpacity activeOpacity={1} style={styles.policySheet}>
+            <View style={styles.sheetHandle} />
+            <View style={styles.sheetHeader}>
+              <Text style={styles.sheetTitle}>{selectedPolicy?.title}</Text>
               <TouchableOpacity
-                style={styles.modalCloseButton}
-                activeOpacity={0.7}
+                style={styles.sheetCloseBtn}
                 onPress={() => setSelectedPolicyKey(null)}
               >
-                <Ionicons name="close" size={22} color="#FFF" />
+                <Ionicons name="close" size={18} color={COLORS.textSecondary} />
               </TouchableOpacity>
             </View>
-
-            <ScrollView contentContainerStyle={styles.modalScrollContent} showsVerticalScrollIndicator={false}>
-              {selectedPolicy?.sections?.map(sec => (
-                <View key={sec.number} style={styles.policySectionCard}>
-                  <View style={styles.secHeaderRow}>
-                    <Text style={styles.secNumber}>{sec.number}</Text>
-                    <Text style={styles.secTitle}>{sec.title}</Text>
-                  </View>
-                  <Text style={styles.secContent}>{sec.content}</Text>
+            <ScrollView contentContainerStyle={styles.policyScroll} showsVerticalScrollIndicator={false}>
+              {selectedPolicy?.sections?.map((sec) => (
+                <View key={sec.number} style={styles.policyItem}>
+                  <Text style={styles.policySecTitle}>
+                    {sec.number} · {sec.title}
+                  </Text>
+                  <Text style={styles.policySecBody}>{sec.content}</Text>
                 </View>
               ))}
-
-              {selectedPolicy?.url && (
-                <TouchableOpacity
-                  style={styles.externalLinkButton}
-                  activeOpacity={0.8}
-                  onPress={() => openExternalLink(selectedPolicy.url)}
-                >
-                  <Ionicons name="globe-outline" size={18} color={COLORS.accent} style={{ marginRight: 8 }} />
-                  <Text style={styles.externalLinkText}>Web Sitesinde Görüntüle (clofthel.com.tr)</Text>
-                  <Ionicons name="open-outline" size={16} color={COLORS.accent} style={{ marginLeft: 6 }} />
-                </TouchableOpacity>
-              )}
             </ScrollView>
-          </View>
-        </View>
+          </TouchableOpacity>
+        </TouchableOpacity>
       </Modal>
     </SafeAreaView>
   );
@@ -911,537 +866,312 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.md,
-    borderBottomWidth: 1,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: COLORS.divider,
   },
-  backButton: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
+  circleBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     backgroundColor: COLORS.bgSecondary,
+    borderWidth: 1,
+    borderColor: COLORS.border,
     justifyContent: 'center',
     alignItems: 'center',
-    borderWidth: 1,
-    borderColor: COLORS.divider,
-  },
-  headerTitleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
   },
   headerTitle: {
-    color: '#FFF',
-    fontSize: FONT_SIZES.title,
-    fontWeight: FONT_WEIGHTS.heavy,
-  },
-  headerBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: BORDER_RADIUS.pill,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
-  },
-  headerBadgeText: {
-    color: '#A0A0AA',
-    fontSize: 11,
-    fontWeight: FONT_WEIGHTS.semibold,
+    color: COLORS.textPrimary,
+    fontSize: 17,
+    fontWeight: FONT_WEIGHTS.bold,
+    letterSpacing: -0.3,
   },
   scrollContent: {
-    padding: SPACING.lg,
+    paddingHorizontal: SPACING.lg,
+    paddingTop: SPACING.lg,
   },
-  parentMenuContainer: {
-    paddingTop: 2,
+  groupLabel: {
+    color: COLORS.textMuted,
+    fontSize: 12,
+    fontWeight: FONT_WEIGHTS.semibold,
+    textTransform: 'uppercase',
+    letterSpacing: 0.7,
+    marginTop: 14,
+    marginBottom: 8,
+    marginLeft: 4,
   },
-  menuGroupCard: {
+  groupCard: {
     backgroundColor: COLORS.bgSecondary,
     borderRadius: BORDER_RADIUS.lg,
     borderWidth: 1,
-    borderColor: COLORS.divider,
+    borderColor: COLORS.border,
     overflow: 'hidden',
   },
-  menuRowItem: {
+  menuRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    gap: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    gap: 12,
   },
-  menuIconBox: {
-    width: 36,
-    height: 36,
+  menuIconWrap: {
+    width: 34,
+    height: 34,
     borderRadius: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    justifyContent: 'center',
+    backgroundColor: COLORS.bgCard,
+    borderWidth: 1,
+    borderColor: COLORS.border,
     alignItems: 'center',
+    justifyContent: 'center',
   },
-  menuRowTextWrapper: {
+  menuTextWrap: {
     flex: 1,
   },
-  menuRowTitle: {
-    color: '#FFF',
-    fontSize: 15,
-    fontWeight: FONT_WEIGHTS.semibold,
-    marginBottom: 2,
-  },
-  menuRowSubtitle: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    lineHeight: 16,
-  },
-  menuRowDivider: {
-    height: 1,
-    backgroundColor: COLORS.divider,
-    marginLeft: 66,
-  },
-  menuRowDividerFull: {
-    height: 1,
-    backgroundColor: COLORS.divider,
-    marginHorizontal: 16,
-  },
-  settingRowBitisik: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-  },
-  childContainer: {
-    gap: SPACING.md,
-  },
-  profileCard: {
-    backgroundColor: COLORS.bgSecondary,
-    borderRadius: BORDER_RADIUS.xl,
-    padding: SPACING.lg,
-    borderWidth: 1,
-    borderColor: COLORS.divider,
-    ...SHADOWS.card,
-  },
-  profileRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.md,
-  },
-  avatarWrapper: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: COLORS.accentGlowSubtle,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 2,
-    borderColor: COLORS.borderAccent,
-    overflow: 'hidden',
-  },
-  avatarImage: {
-    width: '100%',
-    height: '100%',
-  },
-  avatarLetter: {
-    color: '#FFF',
-    fontSize: 24,
-    fontWeight: FONT_WEIGHTS.bold,
-  },
-  profileInfo: {
-    flex: 1,
-  },
-  profileName: {
-    color: '#FFF',
-    fontSize: FONT_SIZES.subtitle,
-    fontWeight: FONT_WEIGHTS.bold,
-    marginBottom: 2,
-  },
-  profileEmail: {
-    color: COLORS.textSecondary,
-    fontSize: FONT_SIZES.small,
-    marginBottom: 6,
-  },
-  verifiedBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  verifiedText: {
-    color: COLORS.success,
-    fontSize: 11,
+  menuTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 14.5,
     fontWeight: FONT_WEIGHTS.semibold,
   },
-  cardDivider: {
-    height: 1,
-    backgroundColor: COLORS.divider,
-    marginVertical: SPACING.md,
-  },
-  profileActions: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  actionBtnSecondary: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: BORDER_RADIUS.md,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
-  },
-  actionBtnText: {
-    color: '#FFF',
-    fontSize: 13,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  actionBtnDanger: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: BORDER_RADIUS.md,
-    backgroundColor: 'rgba(255, 77, 77, 0.12)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 77, 77, 0.3)',
-  },
-  actionBtnTextDanger: {
-    color: '#FF4D4D',
-    fontSize: 13,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  guestCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.md,
-    backgroundColor: COLORS.bgSecondary,
-    borderRadius: BORDER_RADIUS.xl,
-    padding: SPACING.lg,
-    borderWidth: 1,
-    borderColor: COLORS.divider,
-  },
-  guestIconCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  guestTitle: {
-    color: '#FFF',
-    fontSize: FONT_SIZES.body,
-    fontWeight: FONT_WEIGHTS.bold,
-  },
-  guestSubtitle: {
-    color: COLORS.textSecondary,
+  menuSub: {
+    color: COLORS.textMuted,
     fontSize: 12,
     marginTop: 2,
   },
-  guestLoginButton: {
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: BORDER_RADIUS.md,
-    backgroundColor: COLORS.accent,
+  divider: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: COLORS.divider,
+    marginLeft: 14,
   },
-  guestLoginText: {
-    color: '#FFF',
-    fontSize: 12,
-    fontWeight: FONT_WEIGHTS.bold,
+  dividerIndented: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: COLORS.divider,
+    marginLeft: 60,
   },
-  settingCard: {
-    backgroundColor: COLORS.bgSecondary,
-    borderRadius: BORDER_RADIUS.xl,
-    padding: SPACING.lg,
-    borderWidth: 1,
-    borderColor: COLORS.divider,
-  },
-  settingRow: {
+  switchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: SPACING.md,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
   },
-  settingTextWrapper: {
-    flex: 1,
-    paddingRight: SPACING.sm,
+  optionBlock: {
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    gap: 10,
   },
-  settingLabel: {
-    color: '#FFF',
-    fontSize: FONT_SIZES.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    marginBottom: 4,
-  },
-  settingDescription: {
-    color: COLORS.textSecondary,
-    fontSize: FONT_SIZES.small,
-    lineHeight: 18,
-  },
-  subSlotLabel: {
-    color: '#FFF',
-    fontSize: 13,
+  rowTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 14,
     fontWeight: FONT_WEIGHTS.medium,
-    marginBottom: 6,
   },
-  pillContainer: {
+  pillRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
   },
-  pillButton: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+  pill: {
+    paddingHorizontal: 13,
+    paddingVertical: 7,
     borderRadius: BORDER_RADIUS.pill,
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: COLORS.bgCard,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
+    borderColor: COLORS.border,
   },
-  pillButtonActive: {
-    backgroundColor: 'rgba(255, 255, 255, 0.12)',
-    borderColor: 'rgba(255, 255, 255, 0.3)',
+  pillActive: {
+    backgroundColor: COLORS.textPrimary,
+    borderColor: COLORS.textPrimary,
   },
   pillText: {
     color: COLORS.textSecondary,
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: FONT_WEIGHTS.medium,
   },
   pillTextActive: {
-    color: '#FFF',
+    color: COLORS.bgPrimary,
     fontWeight: FONT_WEIGHTS.bold,
   },
-  cacheButton: {
+  fansubSlotHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-    borderRadius: BORDER_RADIUS.md,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.12)',
+    justifyContent: 'space-between',
   },
-  cacheButtonText: {
-    color: '#E0E0E6',
-    fontSize: 13,
+  fansubSelected: {
+    color: COLORS.accentLight,
+    fontSize: 12.5,
     fontWeight: FONT_WEIGHTS.semibold,
   },
-  resetPrefsButton: {
+
+  // ── Account Card ──────────────────────────────
+  accountCard: {
+    backgroundColor: COLORS.bgSecondary,
+    borderRadius: BORDER_RADIUS.lg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 16,
+  },
+  accountTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    marginBottom: 14,
+  },
+  avatarBox: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: COLORS.bgElevated,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  avatarImg: {
+    width: '100%',
+    height: '100%',
+  },
+  avatarInitial: {
+    color: COLORS.textPrimary,
+    fontSize: 20,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  accountName: {
+    color: COLORS.textPrimary,
+    fontSize: 16,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  accountEmail: {
+    color: COLORS.textSecondary,
+    fontSize: 13,
+    marginTop: 2,
+  },
+  accountActions: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  pillBtnWhite: {
+    flex: 1,
+    height: 40,
+    borderRadius: BORDER_RADIUS.pill,
+    backgroundColor: COLORS.textPrimary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pillBtnWhiteText: {
+    color: COLORS.bgPrimary,
+    fontSize: 13.5,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  pillBtnDanger: {
+    flex: 1,
+    height: 40,
+    borderRadius: BORDER_RADIUS.pill,
+    backgroundColor: 'rgba(239, 68, 68, 0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(239, 68, 68, 0.28)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pillBtnDangerText: {
+    color: COLORS.error,
+    fontSize: 13.5,
+    fontWeight: FONT_WEIGHTS.semibold,
+  },
+  secondaryActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 12,
-    borderRadius: BORDER_RADIUS.lg,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    gap: 7,
+    marginTop: 14,
+    paddingVertical: 13,
+    borderRadius: BORDER_RADIUS.md,
+    backgroundColor: COLORS.bgSecondary,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
-    marginTop: 4,
+    borderColor: COLORS.border,
   },
-  resetPrefsText: {
-    color: '#D0D0D8',
-    fontSize: 13,
+  secondaryActionText: {
+    color: COLORS.textSecondary,
+    fontSize: 13.5,
     fontWeight: FONT_WEIGHTS.semibold,
   },
-  infoCard: {
-    backgroundColor: COLORS.bgSecondary,
-    borderRadius: BORDER_RADIUS.xl,
-    padding: SPACING.lg,
-    borderWidth: 1,
-    borderColor: COLORS.divider,
-  },
+
+  // ── Info Rows ─────────────────────────────────
   infoRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 13,
   },
   infoKey: {
     color: COLORS.textSecondary,
-    fontSize: 13,
+    fontSize: 14,
   },
   infoVal: {
-    color: '#FFF',
-    fontSize: 13,
-    fontWeight: FONT_WEIGHTS.medium,
-  },
-  infoValHighlight: {
-    color: COLORS.accent,
-    fontSize: 15,
-    fontWeight: FONT_WEIGHTS.bold,
-  },
-  versionPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: BORDER_RADIUS.pill,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
-  },
-  versionPillText: {
-    color: '#FFF',
-    fontSize: 12,
-    fontWeight: FONT_WEIGHTS.bold,
-  },
-  updateCheckButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 14,
-    borderRadius: BORDER_RADIUS.lg,
-    backgroundColor: COLORS.bgSecondary,
-    borderWidth: 1,
-    borderColor: COLORS.divider,
-  },
-  updateButtonText: {
-    color: '#FFF',
+    color: COLORS.textPrimary,
     fontSize: 14,
     fontWeight: FONT_WEIGHTS.semibold,
   },
-  websiteLinkButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 12,
-    borderRadius: BORDER_RADIUS.lg,
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-  },
-  websiteLinkText: {
-    color: COLORS.textSecondary,
-    fontSize: 13,
-  },
-  policyListCard: {
-    backgroundColor: COLORS.bgSecondary,
-    borderRadius: BORDER_RADIUS.xl,
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.sm,
-    borderWidth: 1,
-    borderColor: COLORS.divider,
-  },
-  policyRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: SPACING.md,
-    gap: 12,
-  },
-  policyIconBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  policyRowTitle: {
-    color: '#FFF',
-    fontSize: 14,
-    fontWeight: FONT_WEIGHTS.semibold,
-    marginBottom: 2,
-  },
-  policyRowDesc: {
-    color: COLORS.textSecondary,
-    fontSize: 11.5,
-  },
-  loadingBox: {
-    padding: SPACING.xxl,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  modalBackdrop: {
+
+  // ── Policy Sheet ──────────────────────────────
+  sheetOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(4, 4, 8, 0.85)',
+    backgroundColor: 'rgba(0, 0, 0, 0.74)',
     justifyContent: 'flex-end',
   },
-  modalSheet: {
-    backgroundColor: '#12121E',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    maxHeight: '88%',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
-    paddingBottom: 20,
+  policySheet: {
+    backgroundColor: COLORS.bgSecondary,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderTopWidth: 1,
+    borderColor: COLORS.border,
+    paddingTop: 10,
+    maxHeight: '80%',
   },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: SPACING.xl,
-    paddingTop: SPACING.lg,
-    paddingBottom: SPACING.md,
-    borderBottomWidth: 1,
-    borderBottomColor: COLORS.divider,
-  },
-  modalTag: {
-    color: COLORS.accent,
-    fontSize: 11,
-    fontWeight: FONT_WEIGHTS.bold,
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-  },
-  modalTitle: {
-    color: '#FFF',
-    fontSize: 20,
-    fontWeight: FONT_WEIGHTS.heavy,
-    marginTop: 2,
-  },
-  modalCloseButton: {
+  sheetHandle: {
     width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    justifyContent: 'center',
-    alignItems: 'center',
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    alignSelf: 'center',
+    marginBottom: 12,
   },
-  modalScrollContent: {
-    padding: SPACING.lg,
-    gap: 12,
-  },
-  policySectionCard: {
-    backgroundColor: 'rgba(255, 255, 255, 0.03)',
-    borderRadius: 14,
-    padding: SPACING.lg,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.06)',
-  },
-  secHeaderRow: {
+  sheetHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    marginBottom: 8,
+    justifyContent: 'space-between',
+    paddingHorizontal: SPACING.xl,
+    marginBottom: 12,
   },
-  secNumber: {
-    color: COLORS.accent,
-    fontSize: 14,
-    fontWeight: FONT_WEIGHTS.heavy,
-    backgroundColor: COLORS.accentGlowSubtle,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  secTitle: {
-    color: '#FFF',
-    fontSize: 15,
+  sheetTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 17,
     fontWeight: FONT_WEIGHTS.bold,
   },
-  secContent: {
+  sheetCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  policyScroll: {
+    paddingHorizontal: SPACING.xl,
+    paddingBottom: 34,
+    gap: 16,
+  },
+  policyItem: {
+    gap: 5,
+  },
+  policySecTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 14,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  policySecBody: {
     color: COLORS.textSecondary,
     fontSize: 13,
     lineHeight: 20,
-    whiteSpace: 'pre-line',
-  },
-  externalLinkButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 14,
-    borderRadius: 14,
-    backgroundColor: COLORS.accentGlowSubtle,
-    borderWidth: 1,
-    borderColor: COLORS.borderAccent,
-    marginTop: 8,
-    marginBottom: 20,
-  },
-  externalLinkText: {
-    color: COLORS.accent,
-    fontSize: 13.5,
-    fontWeight: FONT_WEIGHTS.bold,
   },
 });

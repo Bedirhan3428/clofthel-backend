@@ -292,12 +292,12 @@ const styles = StyleSheet.create({
     fontWeight: FONT_WEIGHTS.bold,
   },
   formatBadge: {
-    backgroundColor: 'rgba(255, 107, 0, 0.15)',
+    backgroundColor: 'rgba(244, 63, 94, 0.15)',
     paddingHorizontal: SPACING.sm,
     paddingVertical: 2,
     borderRadius: BORDER_RADIUS.sm,
     borderWidth: 0.5,
-    borderColor: 'rgba(255, 107, 0, 0.3)',
+    borderColor: 'rgba(244, 63, 94, 0.3)',
   },
   formatText: {
     color: COLORS.accent,

@@ -66,12 +66,50 @@ const UserSchema = new mongoose.Schema({
   watchHistory: [{
     anime: {
       type: mongoose.Schema.ObjectId,
-      ref: 'Anime'
+      ref: 'Anime',
+      default: null
+    },
+    anilistId: {
+      type: Number,
+      default: null
+    },
+    animeTitle: {
+      type: String,
+      default: null
+    },
+    coverImage: {
+      type: String,
+      default: null
+    },
+    bannerImage: {
+      type: String,
+      default: null
     },
     episode: {
-      type: Number
+      type: Number,
+      default: 1
+    },
+    episodeTitle: {
+      type: String,
+      default: null
+    },
+    episodeUrl: {
+      type: String,
+      default: null
+    },
+    streamUrl: {
+      type: String,
+      default: null
+    },
+    fansub: {
+      type: String,
+      default: null
     },
     currentTime: {
+      type: Number,
+      default: 0
+    },
+    duration: {
       type: Number,
       default: 0
     },
@@ -80,6 +118,10 @@ const UserSchema = new mongoose.Schema({
       default: Date.now
     }
   }],
+  playerPreferences: {
+    type: mongoose.Schema.Types.Mixed,
+    default: null
+  },
   customLists: [{
     name: {
       type: String,
@@ -110,10 +152,10 @@ const UserSchema = new mongoose.Schema({
 });
 
 // Şifreyi veritabanına kaydetmeden önce şifrele (Hash)
-UserSchema.pre('save', async function(next) {
-  // Eğer şifre değişmemişse (sadece isim vs güncellendiyse) atla
-  if (!this.isModified('password')) {
-    next();
+UserSchema.pre('save', async function() {
+  // Eğer şifre değişmemişse (sadece isim, geçmiş veya ayarlar güncellendiyse) atla
+  if (!this.isModified('password') || !this.password) {
+    return;
   }
 
   const salt = await bcrypt.genSalt(10);

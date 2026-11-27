@@ -4,7 +4,6 @@ import {
   View,
   Text,
   StyleSheet,
-  
   TouchableOpacity,
   ActivityIndicator,
   FlatList,
@@ -16,11 +15,9 @@ import {
   SPACING,
   FONT_SIZES,
   FONT_WEIGHTS,
-  BORDER_RADIUS,
-  SHADOWS,
 } from '../constants/theme';
 
-const STORY_SIZE = 80;
+const STORY_SIZE = 74;
 
 function StoryItem({ item, onPress }) {
   const scale = useSharedValue(1);
@@ -30,7 +27,7 @@ function StoryItem({ item, onPress }) {
   }));
 
   const handlePressIn = () => {
-    scale.value = withSpring(0.9);
+    scale.value = withSpring(0.92);
   };
   const handlePressOut = () => {
     scale.value = withSpring(1);
@@ -48,31 +45,27 @@ function StoryItem({ item, onPress }) {
     >
       <Animated.View style={[styles.imageWrapper, animatedStyle]}>
         {imageSource ? (
-          <Image source={{ uri: imageSource }} style={styles.storyImage} />
+          <Image source={{ uri: imageSource }} style={styles.storyImage} contentFit="cover" />
         ) : (
           <View style={[styles.storyImage, styles.placeholder]} />
         )}
       </Animated.View>
       <Text style={styles.storyTitle} numberOfLines={1}>
-        {item.title || item.anime_title}
+        {item.title_english || item.title || item.anime_title}
       </Text>
     </TouchableOpacity>
   );
 }
 
-export default function AnimeStoryRow({ title, data, loading, onAnimePress, onSeeAll, titleStyle }) {
+export default function AnimeStoryRow({ title, data, loading, onAnimePress, onSeeAll }) {
   if (loading) {
     return (
       <View style={styles.container}>
         <View style={styles.sectionHeader}>
-          <View style={styles.sectionTitleRow}>
-            <View style={styles.accentBar} />
-            <Text style={[styles.sectionTitle, titleStyle]}>{title}</Text>
-          </View>
+          <Text style={styles.sectionTitle}>{title}</Text>
         </View>
         <View style={styles.loadingRow}>
-          <ActivityIndicator size="large" color={COLORS.accent} />
-          <Text style={styles.loadingText}>Yükleniyor…</Text>
+          <ActivityIndicator size="small" color={COLORS.textSecondary} />
         </View>
       </View>
     );
@@ -83,14 +76,11 @@ export default function AnimeStoryRow({ title, data, loading, onAnimePress, onSe
   return (
     <View style={styles.container}>
       <View style={styles.sectionHeader}>
-        <View style={styles.sectionTitleRow}>
-          <View style={styles.accentBar} />
-          <Text style={[styles.sectionTitle, titleStyle]}>{title}</Text>
-        </View>
+        <Text style={styles.sectionTitle}>{title}</Text>
         {onSeeAll && (
           <TouchableOpacity activeOpacity={0.7} style={styles.seeAllButton} onPress={onSeeAll}>
             <Text style={styles.seeAllText}>Tümü</Text>
-            <Ionicons name="chevron-forward" size={16} color={COLORS.accent} />
+            <Ionicons name="chevron-forward" size={14} color={COLORS.textSecondary} />
           </TouchableOpacity>
         )}
       </View>
@@ -113,7 +103,7 @@ export default function AnimeStoryRow({ title, data, loading, onAnimePress, onSe
 
 const styles = StyleSheet.create({
   container: {
-    marginBottom: SPACING.xxl,
+    marginBottom: SPACING.xxl + 2,
   },
   sectionHeader: {
     flexDirection: 'row',
@@ -122,31 +112,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: SPACING.lg,
     marginBottom: SPACING.md,
   },
-  sectionTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  accentBar: {
-    width: 4,
-    height: 20,
-    borderRadius: 2,
-    backgroundColor: COLORS.accent,
-    ...SHADOWS.glow,
-  },
   sectionTitle: {
     color: COLORS.textPrimary,
-    fontSize: FONT_SIZES.title,
+    fontSize: 18,
     fontWeight: FONT_WEIGHTS.bold,
+    letterSpacing: -0.3,
   },
   seeAllButton: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 2,
   },
   seeAllText: {
-    color: COLORS.accent,
-    fontSize: FONT_SIZES.body,
-    fontWeight: FONT_WEIGHTS.semibold,
+    color: COLORS.textSecondary,
+    fontSize: 13,
+    fontWeight: FONT_WEIGHTS.medium,
   },
   listContent: {
     paddingHorizontal: SPACING.lg,
@@ -154,16 +134,16 @@ const styles = StyleSheet.create({
   },
   storyContainer: {
     alignItems: 'center',
-    width: STORY_SIZE,
+    width: STORY_SIZE + 4,
   },
   imageWrapper: {
     width: STORY_SIZE,
     height: STORY_SIZE,
     borderRadius: STORY_SIZE / 2,
-    borderWidth: 2,
-    borderColor: COLORS.accent,
-    padding: 2,
-    marginBottom: SPACING.sm,
+    borderWidth: 1.5,
+    borderColor: 'rgba(255, 255, 255, 0.22)',
+    padding: 3,
+    marginBottom: 6,
   },
   storyImage: {
     width: '100%',
@@ -182,9 +162,5 @@ const styles = StyleSheet.create({
     height: STORY_SIZE + 20,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  loadingText: {
-    color: COLORS.textSecondary,
-    marginTop: SPACING.sm,
   },
 });

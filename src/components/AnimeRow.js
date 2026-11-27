@@ -5,7 +5,6 @@ import {
   Text,
   StyleSheet,
   FlatList,
-  
   TouchableOpacity,
   ActivityIndicator,
 } from 'react-native';
@@ -17,111 +16,90 @@ import {
   FONT_SIZES,
   FONT_WEIGHTS,
   BORDER_RADIUS,
-  SHADOWS,
 } from '../constants/theme';
-const CARD_WIDTH = 150;
-const CARD_HEIGHT = 225;
 
-const formatDisplay = (format) => {
-  if (!format) return '';
-  const f = format.toUpperCase();
-  if (f === 'MOVIE') return 'Film';
-  if (f === 'SPECIAL') return 'Özel';
-  if (f === 'OVA') return 'OVA';
-  if (f === 'ONA') return 'ONA';
-  return f;
-};
+const CARD_WIDTH = 136;
+const CARD_HEIGHT = 204;
 
 function AnimeCard({ item, onPress }) {
-  const episodesCount = item.total_episodes || item.totalEpisodes || (item.episodes ? Object.keys(item.episodes).length : null);
-  
+  const episodesCount =
+    item.total_episodes ||
+    item.totalEpisodes ||
+    (item.episodes ? Object.keys(item.episodes).length : null);
+
   return (
     <TouchableOpacity
       style={styles.cardWrapper}
-      activeOpacity={0.85}
+      activeOpacity={0.82}
       onPress={() => onPress && onPress(item)}
     >
-      {/* ── Card Container ─────────────────────────── */}
       <View style={styles.card}>
         {item.coverImage ? (
           <Image
             source={{ uri: item.coverImage }}
             style={styles.cardImage}
             contentFit="cover"
+            transition={200}
           />
         ) : (
           <View style={[styles.cardImage, styles.cardPlaceholder]}>
-            <Ionicons name="image-outline" size={32} color={COLORS.textMuted} />
+            <Ionicons name="film-outline" size={26} color={COLORS.textMuted} />
           </View>
         )}
 
-        {/* Bottom gradient for readability */}
         <LinearGradient
-          colors={['transparent', 'rgba(0,0,0,0.85)']}
+          colors={['transparent', 'rgba(10, 10, 12, 0.72)']}
           style={styles.cardGradient}
         />
 
-        {/* Format badge (Top Left) */}
-        {item.format && (
-          <View style={styles.formatBadge}>
-            <Text style={styles.formatText}>{formatDisplay(item.format)}</Text>
-          </View>
-        )}
-
-        {/* Score badge (Top Right) */}
+        {/* Frosted score chip */}
         {item.averageScore > 0 && (
           <View style={styles.scoreBadge}>
-            <Ionicons name="star" size={10} color={COLORS.accent} />
-            <Text style={styles.scoreText}>{item.averageScore}</Text>
+            <Ionicons name="star" size={9} color={COLORS.accent} />
+            <Text style={styles.scoreText}>{(item.averageScore / 10).toFixed(1)}</Text>
           </View>
         )}
 
-        {/* Episode count badge (Bottom Left) */}
+        {/* Subtle frosted episode/film pill */}
         {episodesCount ? (
           <View style={styles.episodeBadge}>
-            <Text style={styles.episodeText}>{episodesCount} Bölüm</Text>
+            <Text style={styles.episodeText}>{episodesCount} Böl</Text>
           </View>
-        ) : (item.format === 'MOVIE' && (
+        ) : item.format === 'MOVIE' ? (
           <View style={styles.episodeBadge}>
-            <Text style={styles.episodeText}>Tek Bölüm</Text>
+            <Text style={styles.episodeText}>Film</Text>
           </View>
-        ))}
+        ) : null}
       </View>
 
-      {/* ── Title below card ───────────────────────── */}
       <Text style={styles.cardTitle} numberOfLines={2}>
-        {item.title || item.anime_title}
+        {item.title_english || item.title || item.anime_title}
       </Text>
       {(item.enrichedGenres || item.genres || []).length > 0 && (
         <Text style={styles.cardGenre} numberOfLines={1}>
-          {(item.enrichedGenres || item.genres).slice(0, 2).join(' • ')}
+          {(item.enrichedGenres || item.genres).slice(0, 2).join(' · ')}
         </Text>
       )}
     </TouchableOpacity>
   );
 }
+
 export default function AnimeRow({ title, data, loading, onAnimePress, onSeeAll }) {
   return (
     <View style={styles.container}>
-      {/* ── Section Header ─────────────────────────── */}
       <View style={styles.sectionHeader}>
-        <View style={styles.sectionTitleRow}>
-          <View style={styles.accentBar} />
-          <Text style={styles.sectionTitle}>{title}</Text>
-        </View>
+        <Text style={styles.sectionTitle}>{title}</Text>
         {onSeeAll && (
           <TouchableOpacity activeOpacity={0.7} style={styles.seeAllButton} onPress={onSeeAll}>
             <Text style={styles.seeAllText}>Tümü</Text>
-            <Ionicons name="chevron-forward" size={16} color={COLORS.accent} />
+            <Ionicons name="chevron-forward" size={14} color={COLORS.textSecondary} />
           </TouchableOpacity>
         )}
       </View>
 
-      {/* ── Content ────────────────────────────────── */}
       {loading ? (
         <View style={styles.loadingRow}>
-          <ActivityIndicator size="large" color={COLORS.accent} />
-          <Text style={styles.loadingText}>Yükleniyor…</Text>
+          <ActivityIndicator size="small" color={COLORS.textSecondary} />
         </View>
       ) : (
         <FlatList
@@ -134,9 +112,7 @@ export default function AnimeRow({ title, data, loading, onAnimePress, onSeeAll 
           initialNumToRender={4}
           maxToRenderPerBatch={4}
           windowSize={3}
-          renderItem={({ item }) => (
-            <AnimeCard item={item} onPress={onAnimePress} />
-          )}
+          renderItem={({ item }) => <AnimeCard item={item} onPress={onAnimePress} />}
         />
       )}
     </View>
@@ -145,32 +121,18 @@ export default function AnimeRow({ title, data, loading, onAnimePress, onSeeAll 
 
 const styles = StyleSheet.create({
   container: {
-    marginBottom: SPACING.xxl,
+    marginBottom: SPACING.xxl + 2,
   },
-
-  // ── Section Header ───────────────────────────
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: SPACING.lg,
-    marginBottom: SPACING.lg,
-  },
-  sectionTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: SPACING.sm,
-  },
-  accentBar: {
-    width: 4,
-    height: 20,
-    borderRadius: 2,
-    backgroundColor: COLORS.accent,
-    ...SHADOWS.glow,
+    marginBottom: SPACING.md,
   },
   sectionTitle: {
     color: COLORS.textPrimary,
-    fontSize: FONT_SIZES.title,
+    fontSize: 18,
     fontWeight: FONT_WEIGHTS.bold,
     letterSpacing: -0.3,
   },
@@ -180,31 +142,26 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   seeAllText: {
-    color: COLORS.accent,
-    fontSize: FONT_SIZES.body,
-    fontWeight: FONT_WEIGHTS.semibold,
+    color: COLORS.textSecondary,
+    fontSize: 13,
+    fontWeight: FONT_WEIGHTS.medium,
   },
-
-  // ── FlatList ─────────────────────────────────
   listContent: {
     paddingHorizontal: SPACING.lg,
     gap: SPACING.md,
   },
-
-  // ── Card ─────────────────────────────────────
   cardWrapper: {
     width: CARD_WIDTH,
   },
   card: {
     width: CARD_WIDTH,
     height: CARD_HEIGHT,
-    borderRadius: BORDER_RADIUS.lg,
+    borderRadius: BORDER_RADIUS.md,
     overflow: 'hidden',
     backgroundColor: COLORS.bgCard,
     borderWidth: 1,
     borderColor: COLORS.border,
     position: 'relative',
-    ...SHADOWS.card,
   },
   cardImage: {
     width: '100%',
@@ -220,82 +177,60 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    height: '40%',
-  },
-  episodeBadge: {
-    position: 'absolute',
-    bottom: SPACING.sm,
-    left: SPACING.sm,
-    backgroundColor: 'rgba(255, 107, 0, 0.90)',
-    paddingHorizontal: SPACING.sm,
-    paddingVertical: 3,
-    borderRadius: BORDER_RADIUS.sm,
-  },
-  episodeText: {
-    color: '#FFF',
-    fontSize: FONT_SIZES.caption,
-    fontWeight: FONT_WEIGHTS.bold,
-    letterSpacing: 0.3,
+    height: '36%',
   },
   scoreBadge: {
     position: 'absolute',
-    top: SPACING.sm,
-    right: SPACING.sm,
+    top: 7,
+    right: 7,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
-    backgroundColor: 'rgba(0, 0, 0, 0.70)',
+    backgroundColor: 'rgba(10, 10, 12, 0.72)',
     paddingHorizontal: 6,
     paddingVertical: 3,
-    borderRadius: BORDER_RADIUS.sm,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.08)',
   },
   scoreText: {
     color: COLORS.textPrimary,
-    fontSize: FONT_SIZES.caption,
+    fontSize: 10,
     fontWeight: FONT_WEIGHTS.bold,
   },
-  formatBadge: {
+  episodeBadge: {
     position: 'absolute',
-    top: SPACING.sm,
-    left: SPACING.sm,
-    backgroundColor: 'rgba(0, 0, 0, 0.70)',
-    paddingHorizontal: 6,
+    bottom: 7,
+    left: 7,
+    backgroundColor: 'rgba(10, 10, 12, 0.74)',
+    paddingHorizontal: 7,
     paddingVertical: 3,
-    borderRadius: BORDER_RADIUS.sm,
+    borderRadius: 6,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
+    borderColor: 'rgba(255, 255, 255, 0.10)',
   },
-  formatText: {
+  episodeText: {
     color: COLORS.textPrimary,
-    fontSize: FONT_SIZES.caption - 2,
-    fontWeight: FONT_WEIGHTS.bold,
+    fontSize: 10,
+    fontWeight: FONT_WEIGHTS.semibold,
   },
-
-  // ── Card Footer Text ─────────────────────────
   cardTitle: {
     color: COLORS.textPrimary,
-    fontSize: FONT_SIZES.small,
+    fontSize: 13,
     fontWeight: FONT_WEIGHTS.semibold,
-    marginTop: SPACING.sm,
-    lineHeight: 16,
+    marginTop: 8,
+    lineHeight: 17,
+    letterSpacing: -0.1,
   },
   cardGenre: {
-    color: COLORS.textSecondary,
-    fontSize: FONT_SIZES.caption,
+    color: COLORS.textMuted,
+    fontSize: 11,
     fontWeight: FONT_WEIGHTS.regular,
     marginTop: 2,
   },
-
-  // ── Loading ──────────────────────────────────
   loadingRow: {
     height: CARD_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: SPACING.md,
-  },
-  loadingText: {
-    color: COLORS.textSecondary,
-    fontSize: FONT_SIZES.body,
-    fontWeight: FONT_WEIGHTS.medium,
   },
 });

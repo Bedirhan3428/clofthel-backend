@@ -20,9 +20,9 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { COLORS, SPACING, FONT_SIZES, FONT_WEIGHTS, BORDER_RADIUS, SHADOWS } from '../constants/theme';
-import { addToHistory, cacheEpisodeVideoUrl } from '../services/api';
+import { addToHistory, cacheEpisodeVideoUrl, fetchEpisodeStreamFromDb, saveEpisodeStreamToDb, fetchAnimeCacheFromDb } from '../services/api';
 import { fetchAnimeDetails as fetchAniListDetails, searchAnimes, fetchFullSeasonChain, fetchAniListEpisodeMetadata } from '../services/anilistService';
-import { resolveEpisodeStream } from '../services/lightweightResolver';
+import { resolveEpisodeStream, searchAndExtractEpisodes } from '../services/lightweightResolver';
 import { API_BASE_URL } from '../constants/config';
 import TouchInjector from '../modules/TouchInjector';
 import NetworkChallengeResolver from '../components/NetworkChallengeResolver';
@@ -34,6 +34,7 @@ import { getQualitySettings, saveQualitySettings } from '../utils/qualitySetting
 import { getPlayerPreferences, DEFAULT_PREFERENCES } from '../utils/preferences';
 import { useAlert } from '../context/AlertContext';
 import { syncFansubOffsetsWithBackend, fetchAniSkipTimes } from '../services/aniSkipService';
+import { saveContinueWatching } from '../services/continueWatchingService';
 
 let WebView = null;
 if (Platform.OS !== 'web') {
@@ -137,6 +138,7 @@ export default function WatchScreen({ route, navigation }) {
     videoUrl: initialVideoUrl, 
     fansub: initialFansub, 
     fansubs: initialFansubs,
+    videoTimings: initialVideoTimings = null,
     anilistId: initialAnilistId,
     startAt,
     episodes: initialEpisodes,
@@ -149,6 +151,7 @@ export default function WatchScreen({ route, navigation }) {
   const [currentEpisodeTitle, setCurrentEpisodeTitle] = useState(initialEpisodeTitle);
   const [currentVideoUrl, setCurrentVideoUrl] = useState(initialVideoUrl);
   const [currentEpisodeFansub, setCurrentEpisodeFansub] = useState(initialFansub || null);
+  const [currentVideoTimings, setCurrentVideoTimings] = useState(initialVideoTimings || null);
   const [currentAnilistId, setCurrentAnilistId] = useState(initialAnilistId || null);
   const [currentStartAt, setCurrentStartAt] = useState(startAt || 0);
 
@@ -163,11 +166,20 @@ export default function WatchScreen({ route, navigation }) {
     setCurrentEpisodeTitle(initialEpisodeTitle);
     setCurrentVideoUrl(initialVideoUrl);
     setCurrentEpisodeFansub(initialFansub || null);
+    setCurrentVideoTimings(initialVideoTimings || null);
     if (initialAnilistId) setCurrentAnilistId(initialAnilistId);
     setCurrentStartAt(startAt || 0);
-  }, [initialEpisodeNumber, initialEpisodeTitle, initialVideoUrl, initialFansub, initialAnilistId, startAt]);
+  }, [initialEpisodeNumber, initialEpisodeTitle, initialVideoUrl, initialFansub, initialVideoTimings, initialAnilistId, startAt]);
+
+  // Bölüm açıldığında hangi fansubdan çekildiğini net şekilde logla
+  useEffect(() => {
+    if (!currentVideoUrl) return;
+    const displayAnimeName = currentAnime?.title_english || currentAnime?.title || route.params?.animeTitle || 'Bilinmeyen Anime';
+    console.log(`🎬 [WatchScreen] Bölüm Açıldı | Anime: "${displayAnimeName}" | Bölüm: ${currentEpisodeNumber} | Fansub: "${currentEpisodeFansub || 'Bilinmiyor'}" | URL: ${currentVideoUrl}`);
+  }, [currentVideoUrl, currentEpisodeNumber, currentEpisodeFansub]);
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isSeasonModalVisible, setIsSeasonModalVisible] = useState(false);
   const [settingsTab, setSettingsTab] = useState('main'); // 'main' | 'quality' | 'speed'
   const [qualityLevels, setQualityLevels] = useState([]);
   const [selectedQuality, setSelectedQuality] = useState(-1);
@@ -186,6 +198,7 @@ export default function WatchScreen({ route, navigation }) {
   const [playerPrefs, setPlayerPrefs] = useState(DEFAULT_PREFERENCES);
   const [aniSkipData, setAniSkipData] = useState(null);
   const [fansubOffsetSeconds, setFansubOffsetSeconds] = useState(0);
+  const currentVideoDurationRef = useRef(0);
 
   useEffect(() => {
     if (route.params?.episodes && route.params.episodes.length > 0) {
@@ -198,6 +211,89 @@ export default function WatchScreen({ route, navigation }) {
       setSeasons(route.params.seasons);
     }
   }, [route.params?.seasons]);
+
+  // 0. If WatchScreen opened from Continue Watching without episodes list, fetch episodes automatically (DB first, then site)
+  const episodesAutoFetchedRef = useRef(false);
+  useEffect(() => {
+    if (episodes && episodes.length > 0) return;
+    if (episodesAutoFetchedRef.current) return;
+
+    const activeAniId =
+      currentAnilistId ||
+      currentAnime?.anilist_id ||
+      (typeof currentAnime?.id === 'number' ? currentAnime.id : null) ||
+      (animeId && !isNaN(Number(animeId)) && !/^[a-fA-F0-9]{24}$/.test(String(animeId)) ? Number(animeId) : null);
+    const activeTitle =
+      currentAnime?.title_english ||
+      currentAnime?.title ||
+      currentAnime?.title_romaji ||
+      route.params?.animeTitle ||
+      '';
+
+    if (!activeAniId && !activeTitle) return;
+    episodesAutoFetchedRef.current = true;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        // 1. Fast path: MongoDB cache
+        if (activeAniId) {
+          const dbCache = await fetchAnimeCacheFromDb(activeAniId).catch(() => null);
+          if (!cancelled && dbCache && Array.isArray(dbCache.episodes) && dbCache.episodes.length > 0) {
+            const normalized = dbCache.episodes.map((e) => ({
+              _id: `${activeAniId}_${e.number || e.episode_number}`,
+              episode_number: e.number || e.episode_number,
+              episode_title: e.title || e.episode_title || `${e.number || e.episode_number}. Bölüm`,
+              url: e.url || '',
+              thumbnail: e.thumbnail || currentAnime?.bannerImage || currentAnime?.coverImage || null,
+              stream_url: e.stream_url || e.m3u8_url || null,
+              fansub: e.fansub || null,
+              release_date: e.release_date || null,
+            }));
+            setEpisodes(normalized);
+            console.log(`💾 [WatchScreen] Devam Et için ${normalized.length} bölüm DB'den yüklendi.`);
+            return;
+          }
+        }
+
+        // 2. Fallback: live catalog/episodes JSON API
+        if (activeTitle) {
+          const res = await searchAndExtractEpisodes(
+            {
+              anilist_id: activeAniId,
+              idMal: currentAnime?.idMal || currentAnime?.mal_id || null,
+              title: activeTitle,
+              title_romaji: currentAnime?.title_romaji || activeTitle,
+              title_english: currentAnime?.title_english || activeTitle,
+              format: currentAnime?.format || 'TV',
+            },
+            1
+          ).catch(() => null);
+          const pool = res?.allEpisodes?.length ? res.allEpisodes : res?.episodes;
+          if (!cancelled && Array.isArray(pool) && pool.length > 0) {
+            const normalized = pool.map((e) => ({
+              _id: `${activeAniId || animeId}_${e.number || e.episode_number}`,
+              episode_number: e.number || e.episode_number,
+              episode_title: e.title || e.episode_title || `${e.number || e.episode_number}. Bölüm`,
+              url: e.url || '',
+              thumbnail: e.thumbnail || currentAnime?.bannerImage || currentAnime?.coverImage || null,
+              stream_url: e.stream_url || e.m3u8_url || null,
+              fansub: e.fansub || null,
+              release_date: e.release_date || null,
+            }));
+            setEpisodes(normalized);
+            console.log(`🎬 [WatchScreen] Devam Et için ${normalized.length} bölüm siteden yüklendi.`);
+          }
+        }
+      } catch (err) {
+        console.warn('[WatchScreen] Auto-load episodes error:', err.message);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [episodes.length, currentAnilistId, currentAnime, animeId, route.params?.animeTitle]);
 
   useEffect(() => {
     syncFansubOffsetsWithBackend().catch(() => {});
@@ -269,11 +365,14 @@ export default function WatchScreen({ route, navigation }) {
     return () => { isMounted = false; };
   }, [animeId, initialAnilistId, route.params?.animeTitle]);
 
-  // 2. Resolve AniList ID and load AniSkip times with fansub intro offset
+  // 2. Resolve AniList ID and load AniSkip times strictly using THIS video's fansub intro offset
   useEffect(() => {
     let isCancelled = false;
     const loadSkipTimes = async () => {
       if (!currentEpisodeNumber) return;
+      // Clear stale skip times from any previous episode immediately
+      setAniSkipData(null);
+      setFansubOffsetSeconds(0);
       try {
         const isNumericId = (id) => id && !isNaN(Number(id)) && Number(id) > 0 && !/^[a-fA-F0-9]{24}$/.test(String(id));
         let anilistId = isNumericId(currentAnilistId)
@@ -302,13 +401,14 @@ export default function WatchScreen({ route, navigation }) {
         }
 
         if (anilistId) {
-          // Extract fansub tags from episode title or active fansub list
+          // Determine THIS video's exact fansub first (never mix other fansubs when video fansub is known!)
           const detectedFansubTag = (currentEpisodeTitle || '').match(/\[(.*?)\]/)?.[1] || null;
-          const activeFansubs = [];
-          if (currentEpisodeFansub) activeFansubs.push(currentEpisodeFansub);
-          if (detectedFansubTag) activeFansubs.push(detectedFansubTag);
-          if (Array.isArray(currentAnime?.fansubs)) activeFansubs.push(...currentAnime.fansubs);
-          if (Array.isArray(initialFansubs)) activeFansubs.push(...initialFansubs);
+          const videoFansub = currentEpisodeFansub || detectedFansubTag || null;
+          const fallbackFansubs = [];
+          if (!videoFansub) {
+            if (Array.isArray(currentAnime?.fansubs)) fallbackFansubs.push(...currentAnime.fansubs);
+            if (Array.isArray(initialFansubs)) fallbackFansubs.push(...initialFansubs);
+          }
 
           // Multi-season handling: check if current episode belongs to a specific season in seasons chain
           let targetMalId = resolved?.idMal || resolved?.mal_id || currentAnime?.idMal || currentAnime?.mal_id || null;
@@ -341,25 +441,26 @@ export default function WatchScreen({ route, navigation }) {
             }
           }
 
-          console.log(`🎬 [WatchScreen AniSkip] Fetching skip times for AniList ID: ${targetAnilistId}, MAL ID: ${targetMalId || 'Auto-resolve'}, Episode: ${currentEpisodeNumber}, Fansubs:`, activeFansubs);
+          console.log(`🎬 [WatchScreen AniSkip] Hesaplanıyor | AniList: ${targetAnilistId} | MAL: ${targetMalId || 'Oto'} | Bölüm: ${currentEpisodeNumber} | Video Fansub: "${videoFansub || 'Bilinmiyor'}"`);
 
           const skipTimes = await fetchAniSkipTimes({
             anilistId: targetAnilistId,
             episodeNumber: currentEpisodeNumber,
             episodeTitle: currentEpisodeTitle,
             episodeLength: 0,
-            fansubList: activeFansubs,
+            videoFansub,
+            fansubList: fallbackFansubs,
+            videoTimings: currentVideoTimings,
             malId: targetMalId,
             fallbackMalIds
           });
 
           if (!isCancelled && skipTimes) {
-            console.log(`✅ [WatchScreen AniSkip] Skip intervals loaded:`, JSON.stringify(skipTimes));
             setAniSkipData(skipTimes);
-            if (skipTimes.fansubOffset) {
-              setFansubOffsetSeconds(skipTimes.fansubOffset);
-            }
-            sendControlCommand('setSkipTimes', JSON.stringify(skipTimes));
+            setFansubOffsetSeconds(skipTimes.fansubOffset || 0);
+            sendControlCommand('setSkipTimes', skipTimes);
+          } else if (!isCancelled) {
+            sendControlCommand('setSkipTimes', null);
           }
         } else {
           console.log(`ℹ️ [WatchScreen AniSkip] No numeric AniList ID available for anime ${animeId} yet.`);
@@ -371,7 +472,7 @@ export default function WatchScreen({ route, navigation }) {
 
     loadSkipTimes();
     return () => { isCancelled = true; };
-  }, [animeId, currentAnilistId, currentAnime, currentEpisodeNumber, currentEpisodeFansub, currentEpisodeTitle, seasons]);
+  }, [animeId, currentAnilistId, currentAnime, currentEpisodeNumber, currentEpisodeFansub, currentVideoTimings, currentEpisodeTitle, seasons]);
 
   useEffect(() => {
     const loadPrefs = async () => {
@@ -381,8 +482,7 @@ export default function WatchScreen({ route, navigation }) {
         setClarityMode(prefs.clarityMode);
         setSelectedSpeed(prefs.defaultSpeed);
         setCurrentSpeedLabel(prefs.defaultSpeed === 1.0 ? 'Normal (1.0x)' : `${prefs.defaultSpeed}x`);
-        sendControlCommand('setAutoSkipIntro', !!prefs.autoSkipIntro);
-        if (prefs.buttonSize) sendControlCommand('setButtonSize', prefs.buttonSize);
+        sendControlCommand('applyPlayerPrefs', prefs);
       } catch (err) {
         console.warn('[WatchScreen] Failed to load player preferences:', err);
       }
@@ -501,11 +601,60 @@ export default function WatchScreen({ route, navigation }) {
   };
 
   useEffect(() => {
-    // Her 15 saniyede bir izleme pozisyonunu backend'e kaydet
+    const persistProgress = (timeSec, forceServer = false) => {
+      const epObj = episodes.find(e => e.episode_number === currentEpisodeNumber);
+      const activeAniId = currentAnilistId || currentAnime?.anilist_id || currentAnime?.id || null;
+      const displayTitle = currentAnime?.title_english || currentAnime?.title || route.params?.animeTitle || 'Anime';
+      const coverImg = currentAnime?.coverImage || currentAnime?.cover_image || null;
+      const bannerImg = currentAnime?.bannerImage || currentAnime?.banner_image || null;
+      const epUrl = epObj?.url || route.params?.episodeUrl || null;
+      const epTitle = currentEpisodeTitle || `${currentEpisodeNumber}. Bölüm`;
+      const safeTime = Math.floor(timeSec || 0);
+      const safeDur = Math.floor(currentVideoDurationRef.current || 0);
+
+      saveContinueWatching({
+        animeId,
+        anilistId: activeAniId,
+        animeTitle: displayTitle,
+        episodeNumber: currentEpisodeNumber,
+        episodeTitle: epTitle,
+        coverImage: coverImg,
+        bannerImage: bannerImg,
+        episodeUrl: epUrl,
+        streamUrl: currentVideoUrl || null,
+        fansub: currentEpisodeFansub || null,
+        currentTime: safeTime,
+        duration: safeDur,
+        episodes: episodes,
+        seasons: seasons,
+      });
+
+      if (forceServer || safeTime > 5) {
+        addToHistory({
+          animeId,
+          anilistId: activeAniId,
+          animeTitle: displayTitle,
+          coverImage: coverImg,
+          bannerImage: bannerImg,
+          episode: currentEpisodeNumber,
+          episodeTitle: epTitle,
+          episodeUrl: epUrl,
+          streamUrl: currentVideoUrl || null,
+          fansub: currentEpisodeFansub || null,
+          currentTime: safeTime,
+          duration: safeDur,
+        });
+      }
+    };
+
+    // Bölüm açılır açılmaz yerel ve sunucu "İzlemeye Devam Et" listesine kaydet
+    persistProgress(currentVideoTimeRef.current || currentStartAt || 0, true);
+
+    // Her 15 saniyede bir izleme pozisyonunu yerel ve backend'e kaydet
     saveIntervalRef.current = setInterval(() => {
       const time = currentVideoTimeRef.current;
       if (time > 5) {
-        addToHistory(animeId, currentEpisodeNumber, Math.floor(time));
+        persistProgress(time);
       }
     }, 15000);
 
@@ -513,11 +662,11 @@ export default function WatchScreen({ route, navigation }) {
       // Ekrandan çıkarken son pozisyonu kaydet
       const time = currentVideoTimeRef.current;
       if (time > 5) {
-        addToHistory(animeId, currentEpisodeNumber, Math.floor(time));
+        persistProgress(time);
       }
       if (saveIntervalRef.current) clearInterval(saveIntervalRef.current);
     };
-  }, [animeId, currentEpisodeNumber]);
+  }, [animeId, currentEpisodeNumber, currentEpisodeTitle, currentVideoUrl, currentEpisodeFansub, currentAnilistId, currentAnime, episodes, seasons]);
 
   const [backgroundResolveUrl, setBackgroundResolveUrl] = useState(null);
   const [backgroundTargetEp, setBackgroundTargetEp] = useState(null);
@@ -525,12 +674,27 @@ export default function WatchScreen({ route, navigation }) {
   const checkAndResolveEp = async (epNum) => {
     try {
       const epObj = episodes.find(e => e.episode_number === epNum);
+      const activeAniId = currentAnilistId || currentAnime?.anilist_id || currentAnime?.id || null;
+      if (epObj?.stream_url || epObj?.m3u8_url) return true;
+      const dbCheck = await fetchEpisodeStreamFromDb({ anilistId: activeAniId, animeId, episodeNumber: epNum });
+      if (dbCheck?.found && dbCheck.streamUrl) return true;
       if (epObj?.url) {
-        const res = await resolveEpisodeStream(epObj.url);
+        const res = await resolveEpisodeStream(epObj.url, playerPrefs?.fansubPriority);
         if (res?.streamUrl) {
-          if (animeId && typeof cacheEpisodeVideoUrl === 'function') {
-            cacheEpisodeVideoUrl(animeId, epNum, res.streamUrl, res.fansub || null).catch(() => {});
-          }
+          saveEpisodeStreamToDb({
+            anilistId: activeAniId,
+            animeId,
+            animeTitle: currentAnime?.title || route.params?.animeTitle,
+            titleRomaji: currentAnime?.title_romaji,
+            titleEnglish: currentAnime?.title_english,
+            episodeNumber: epNum,
+            episodeTitle: epObj.episode_title || `${epNum}. Bölüm`,
+            episodeUrl: epObj.url,
+            streamUrl: res.streamUrl,
+            m3u8Url: res.streamUrl,
+            fansub: res.fansub || null,
+            provider: res.provider || 'AitrVip',
+          }).catch(() => {});
           return true;
         }
       }
@@ -676,13 +840,56 @@ export default function WatchScreen({ route, navigation }) {
     console.log(`🎬 [WatchScreen] Bölüm ${epNum} geçişi başlatılıyor -> URL: ${targetUrl}`);
 
     try {
+      setInlineResolveState('Veritabanı kontrol ediliyor...');
+      setInlineResolveProgress(20);
+
+      const activeAniId = currentAnilistId || currentAnime?.anilist_id || currentAnime?.id || null;
+      const epObjForCache = episodes.find(e => e.episode_number === epNum);
+      let cachedStream = epObjForCache?.stream_url || epObjForCache?.m3u8_url || null;
+      let cachedFansub = epObjForCache?.fansub || null;
+
+      if (!cachedStream) {
+        const dbLookup = await fetchEpisodeStreamFromDb({
+          anilistId: activeAniId,
+          animeId,
+          episodeNumber: epNum,
+        });
+        if (dbLookup?.found && dbLookup.streamUrl) {
+          cachedStream = dbLookup.streamUrl;
+          cachedFansub = dbLookup.fansub || null;
+        }
+      }
+
+      if (cachedStream) {
+        let streamFinal = cachedStream;
+        if (streamFinal.startsWith('sibnet-direct:')) {
+          streamFinal = streamFinal.replace('sibnet-direct:', '');
+        } else if (streamFinal.startsWith('sibnet:')) {
+          const sId = streamFinal.replace('sibnet:', '');
+          streamFinal = `${API_BASE_URL}/animes/sibnet-proxy?sibnetId=${sId}`;
+        }
+
+        console.log(`💾 [WatchScreen DB HIT] Bölüm ${epNum} veritabanından yüklendi | Fansub: "${cachedFansub || 'Bilinmiyor'}" | URL: ${streamFinal}`);
+        setCurrentEpisodeNumber(epNum);
+        setCurrentEpisodeTitle(cleanEpTitle(epTitle));
+        setCurrentVideoUrl(streamFinal);
+        setCurrentEpisodeFansub(cachedFansub);
+        setCurrentVideoTimings(null);
+        setCurrentStartAt(0);
+        setIsInlineResolving(false);
+        setInlineResolveUrl(null);
+        setInlineTargetEp(null);
+        return;
+      }
+
       setInlineResolveState('Akış taranıyor...');
       setInlineResolveProgress(35);
 
       // 1. Fast Path: Direct stream extraction (takes ~50-150ms)
       try {
-        const directStream = await resolveEpisodeStream(targetUrl);
+        const directStream = await resolveEpisodeStream(targetUrl, playerPrefs?.fansubPriority);
         if (directStream?.streamUrl) {
+          const rawStreamToSave = directStream.streamUrl;
           let streamFinal = directStream.streamUrl;
           if (streamFinal.startsWith('sibnet-direct:')) {
             streamFinal = streamFinal.replace('sibnet-direct:', '');
@@ -691,19 +898,33 @@ export default function WatchScreen({ route, navigation }) {
             streamFinal = `${API_BASE_URL}/animes/sibnet-proxy?sibnetId=${sId}`;
           }
 
-          console.log(`⚡ [WatchScreen Fast Path] Direct stream found for Ep ${epNum}:`, streamFinal);
+          console.log(`⚡ [WatchScreen Fast Path] Bölüm ${epNum} akışı bulundu | Fansub: "${directStream.fansub || 'Bilinmiyor'}" | Oynatıcı: ${directStream.provider || 'HLS'} | URL: ${streamFinal}`);
 
-          // Background async cache
-          if (animeId && typeof cacheEpisodeVideoUrl === 'function') {
-            try {
-              cacheEpisodeVideoUrl(animeId, epNum, streamFinal, directStream.fansub || null).catch(() => {});
-            } catch (e) {}
-          }
+          // Background async cache to MongoDB (stream + m3u8 + fansub)
+          saveEpisodeStreamToDb({
+            anilistId: activeAniId,
+            animeId,
+            animeTitle: currentAnime?.title || route.params?.animeTitle,
+            titleRomaji: currentAnime?.title_romaji,
+            titleEnglish: currentAnime?.title_english,
+            episodeNumber: epNum,
+            episodeTitle: cleanEpTitle(epTitle),
+            episodeUrl: targetUrl,
+            streamUrl: rawStreamToSave,
+            m3u8Url: rawStreamToSave,
+            fansub: directStream.fansub || null,
+            provider: directStream.provider || 'AitrVip',
+          }).catch(() => {});
 
           setCurrentEpisodeNumber(epNum);
           setCurrentEpisodeTitle(cleanEpTitle(epTitle));
           setCurrentVideoUrl(streamFinal);
           setCurrentEpisodeFansub(directStream.fansub || null);
+          setCurrentVideoTimings(
+            (directStream.introStart != null && directStream.introEnd != null)
+              ? { introStart: directStream.introStart, introEnd: directStream.introEnd, outroStart: directStream.outroStart ?? null, outroEnd: directStream.outroEnd ?? null }
+              : null
+          );
           setCurrentStartAt(0);
 
           setIsInlineResolving(false);
@@ -873,16 +1094,10 @@ export default function WatchScreen({ route, navigation }) {
       if (data.type === 'playerReady') {
         console.log('[WatchScreen] Player is ready. Syncing skip times & prefs...');
         if (aniSkipData) {
-          sendControlCommand('setSkipTimes', JSON.stringify(aniSkipData));
+          sendControlCommand('setSkipTimes', aniSkipData);
         }
-        if (typeof playerPrefs?.autoSkipIntro !== 'undefined') {
-          sendControlCommand('setAutoSkipIntro', !!playerPrefs.autoSkipIntro);
-        }
-        if (playerPrefs?.buttonSize) {
-          sendControlCommand('setButtonSize', playerPrefs.buttonSize);
-        }
-        if (clarityMode) {
-          sendControlCommand('setClarityMode', clarityMode);
+        if (playerPrefs) {
+          sendControlCommand('applyPlayerPrefs', { ...playerPrefs, clarityMode: clarityMode || playerPrefs.clarityMode });
         }
       }
 
@@ -949,6 +1164,9 @@ export default function WatchScreen({ route, navigation }) {
 
       if (data.type === 'timeupdate') {
         currentVideoTimeRef.current = data.currentTime;
+        if (data.duration && data.duration > 0) {
+          currentVideoDurationRef.current = data.duration;
+        }
       }
 
       if (data.type === 'playerReady' && startAt > 0) {
@@ -1024,221 +1242,252 @@ export default function WatchScreen({ route, navigation }) {
         {/* Details ScrollView */}
         {!isFullscreen && (
           <ScrollView style={styles.detailsScrollView} contentContainerStyle={styles.detailsContent} showsVerticalScrollIndicator={false}>
+            {/* ── Clean Cinema Episode Header ─────────── */}
             <View style={styles.headerInfoContainer}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <View style={{ flex: 1, paddingRight: 10 }}>
-                  <Text style={styles.detailsTitle}>
-                    {cleanEpTitle(currentEpisodeTitle) || `${currentEpisodeNumber}. Bölüm`}
-                  </Text>
-                  <Text style={styles.detailsSubTitle}>
-                    {currentAnime?.title_english || currentAnime?.title || currentAnime?.title_romaji || route.params?.animeTitle || 'Anime'}
-                  </Text>
-                  {currentAnime?.title_romaji && currentAnime?.title_romaji !== (currentAnime?.title_english || currentAnime?.title) ? (
-                    <Text style={styles.detailsOriginalTitle} numberOfLines={1}>
-                      {currentAnime.title_romaji}
-                    </Text>
-                  ) : null}
-                </View>
-                <TouchableOpacity 
-                  style={styles.fixAnilistButton} 
-                  onPress={handleFixAnilist}
-                  disabled={isFixingAnilist}
-                >
-                  {isFixingAnilist ? (
-                    <ActivityIndicator size="small" color="#FFF" />
-                  ) : (
-                    <>
-                      <Ionicons name="sync-outline" size={15} color="#FFF" style={{ marginRight: 4 }} />
-                      <Text style={styles.fixAnilistText}>Yenile</Text>
-                    </>
-                  )}
-                </TouchableOpacity>
+              <View style={styles.animeTitleRow}>
+                <Text style={styles.detailsSubTitle} numberOfLines={1}>
+                  {currentAnime?.title_english || currentAnime?.title || currentAnime?.title_romaji || route.params?.animeTitle || 'Anime'}
+                </Text>
+                {currentEpisodeFansub ? (
+                  <View style={styles.metaBadgeFansub}>
+                    <Text style={styles.metaBadgeFansubText}>{currentEpisodeFansub}</Text>
+                  </View>
+                ) : null}
               </View>
 
-              {/* Quick Meta Badges Row */}
-              <View style={styles.metaBadgesRow}>
-                {currentAnime?.rating ? (
-                  <View style={styles.metaBadge}>
-                    <Ionicons name="star" size={13} color="#FFD700" style={{ marginRight: 4 }} />
-                    <Text style={styles.metaBadgeText}>{currentAnime.rating} / 10</Text>
-                  </View>
-                ) : (currentAnime?.averageScore ? (
-                  <View style={styles.metaBadge}>
-                    <Ionicons name="star" size={13} color="#FFD700" style={{ marginRight: 4 }} />
-                    <Text style={styles.metaBadgeText}>{(currentAnime.averageScore / 10).toFixed(1)} / 10</Text>
-                  </View>
-                ) : null)}
+              <Text style={styles.detailsTitle} numberOfLines={2}>
+                {cleanEpTitle(currentEpisodeTitle) || `${currentEpisodeNumber}. Bölüm`}
+              </Text>
 
-                <View style={styles.metaBadge}>
-                  <Text style={styles.metaBadgeText}>{currentAnime?.format || 'TV'}</Text>
-                </View>
-
-                {currentAnime?.status && (
-                  <View style={[styles.metaBadge, currentAnime.status === 'RELEASING' ? styles.metaBadgeSuccess : null]}>
-                    <Text style={styles.metaBadgeText}>
-                      {currentAnime.status === 'FINISHED' ? 'Tamamlandı' : currentAnime.status === 'RELEASING' ? 'Devam Ediyor' : currentAnime.status === 'NOT_YET_RELEASED' ? 'Yakında' : currentAnime.status}
+              <View style={styles.metaLineRow}>
+                {(currentAnime?.rating || currentAnime?.averageScore) ? (
+                  <>
+                    <Ionicons name="star" size={11} color={COLORS.accent} />
+                    <Text style={styles.metaScoreText}>
+                      {currentAnime?.rating ? currentAnime.rating : (currentAnime.averageScore / 10).toFixed(1)}
                     </Text>
-                  </View>
-                )}
-
-                {(currentAnime?.totalEpisodes || episodes.length > 0) && (
-                  <View style={styles.metaBadge}>
-                    <Ionicons name="layers-outline" size={13} color={COLORS.textSecondary} style={{ marginRight: 4 }} />
-                    <Text style={styles.metaBadgeText}>{currentAnime?.totalEpisodes || episodes.length} Bölüm</Text>
-                  </View>
-                )}
-
-                {currentAnilistId && (
-                  <View style={styles.metaBadgeAnilist}>
-                    <Text style={styles.metaBadgeAnilistText}>AniList #{currentAnilistId}</Text>
-                  </View>
-                )}
+                    <Text style={styles.metaDot}>·</Text>
+                  </>
+                ) : null}
+                <Text style={styles.metaLineText}>
+                  {[
+                    currentAnime?.format === 'MOVIE' ? 'Film' : (currentAnime?.format || 'TV'),
+                    (currentAnime?.totalEpisodes || episodes.length > 0)
+                      ? `${currentAnime?.totalEpisodes || episodes.length} Bölüm`
+                      : null,
+                  ].filter(Boolean).join(' · ')}
+                </Text>
               </View>
             </View>
 
-            {/* Episode Navigation Buttons */}
+            {/* ── Sleek Prev / Next Episode Controls ──── */}
             <View style={styles.navigationWrapper}>
-              <TouchableOpacity 
-                style={[styles.navButton, currentEpisodeNumber <= 1 && styles.navButtonDisabled]}
+              <TouchableOpacity
+                style={[styles.navButtonPrev, currentEpisodeNumber <= 1 && styles.navButtonDisabled]}
                 disabled={currentEpisodeNumber <= 1 || isInlineResolving}
                 onPress={() => handleTransitionToEpisode(currentEpisodeNumber - 1)}
-                activeOpacity={0.8}
+                activeOpacity={0.78}
               >
-                <Ionicons name="play-back" size={20} color={currentEpisodeNumber <= 1 ? '#555' : '#FFF'} />
-                <Text style={[styles.navButtonText, currentEpisodeNumber <= 1 && styles.navButtonTextDisabled]}>Önceki Bölüm</Text>
+                <Ionicons name="play-skip-back" size={14} color={currentEpisodeNumber <= 1 ? COLORS.textMuted : COLORS.textPrimary} />
+                <Text style={[styles.navButtonPrevText, currentEpisodeNumber <= 1 && styles.navButtonTextDisabled]}>
+                  Önceki
+                </Text>
               </TouchableOpacity>
 
-              <TouchableOpacity 
-                style={[styles.navButton, isInlineResolving && styles.navButtonDisabled]}
+              <TouchableOpacity
+                style={[styles.navButtonNext, isInlineResolving && styles.navButtonNextDisabled]}
                 disabled={isInlineResolving}
                 onPress={() => handleTransitionToEpisode(currentEpisodeNumber + 1)}
-                activeOpacity={0.8}
+                activeOpacity={0.85}
               >
-                <Text style={styles.navButtonText}>Sonraki Bölüm</Text>
-                <Ionicons name="play-forward" size={20} color="#FFF" />
+                <Text style={styles.navButtonNextText}>Sonraki Bölüm</Text>
+                <Ionicons name="play-skip-forward" size={14} color={COLORS.bgPrimary} />
               </TouchableOpacity>
             </View>
 
-            <View style={styles.detailsDivider} />
-            
-            {/* AniList Feature Info Cards */}
-            <View style={styles.featureGrid}>
-              <View style={styles.featureCard}>
-                <Ionicons name="film-outline" size={20} color={COLORS.accent} style={styles.featureCardIcon} />
-                <Text style={styles.featureCardTitle}>Türler</Text>
-                <Text style={styles.featureCardText} numberOfLines={2}>
-                  {currentAnime?.genres?.length ? currentAnime.genres.join(', ') : (currentAnime?.enrichedGenres?.length ? currentAnime.enrichedGenres.join(', ') : (route.params?.genres ? route.params.genres.join(', ') : 'Belirtilmemiş'))}
-                </Text>
-              </View>
+            {/* ── Clean Season Dropdown Trigger ───────── */}
+            {seasons && seasons.length > 1 && (() => {
+              const activeIdx = seasons.findIndex(
+                s => s && (String(s._id) === String(animeId) || String(s.anilist_id) === String(currentAnilistId))
+              );
+              const activeS = activeIdx >= 0 ? seasons[activeIdx] : seasons[0];
+              const sLabel = activeS?.label || activeS?.title_english || activeS?.title_romaji || activeS?.title || `Sezon ${activeIdx + 1}`;
+              return (
+                <TouchableOpacity
+                  style={styles.seasonDropdownBtn}
+                  activeOpacity={0.78}
+                  onPress={() => setIsSeasonModalVisible(true)}
+                >
+                  <View style={styles.seasonDropdownTag}>
+                    <Text style={styles.seasonDropdownTagText}>
+                      Sezon {activeIdx >= 0 ? activeIdx + 1 : 1}
+                    </Text>
+                  </View>
+                  <Text style={styles.seasonDropdownTitle} numberOfLines={1}>
+                    {sLabel}
+                  </Text>
+                  <View style={styles.seasonDropdownRight}>
+                    <Text style={styles.seasonDropdownCount}>{seasons.length}</Text>
+                    <Ionicons name="chevron-down" size={16} color={COLORS.textSecondary} />
+                  </View>
+                </TouchableOpacity>
+              );
+            })()}
 
-              <View style={styles.featureCard}>
-                <Ionicons name="calendar-outline" size={20} color={COLORS.accent} style={styles.featureCardIcon} />
-                <Text style={styles.featureCardTitle}>Yayın Sezonu</Text>
-                <Text style={styles.featureCardText} numberOfLines={2}>
-                  {currentAnime?.season ? `${currentAnime.season} ` : ''}{currentAnime?.seasonYear || currentAnime?.startYear || route.params?.year || 'Belirtilmemiş'}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.featureGrid}>
-              <View style={styles.featureCard}>
-                <Ionicons name="business-outline" size={20} color={COLORS.accent} style={styles.featureCardIcon} />
-                <Text style={styles.featureCardTitle}>Stüdyo</Text>
-                <Text style={styles.featureCardText} numberOfLines={2}>
-                  {currentAnime?.studios?.length ? currentAnime.studios.slice(0, 2).join(', ') : 'Belirtilmemiş'}
-                </Text>
-              </View>
-
-              <View style={styles.featureCard}>
-                <Ionicons name="star-outline" size={20} color={COLORS.accent} style={styles.featureCardIcon} />
-                <Text style={styles.featureCardTitle}>AniList Puanı</Text>
-                <Text style={styles.featureCardText} numberOfLines={2}>
-                  {currentAnime?.rating ? `⭐ ${currentAnime.rating} / 10` : (currentAnime?.averageScore ? `⭐ ${(currentAnime.averageScore / 10).toFixed(1)} / 10` : 'Belirtilmemiş')}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.infoInfoBox}>
-              <View style={styles.infoTitleRow}>
-                <Ionicons name="book-outline" size={20} color={COLORS.accent} style={{ marginRight: 6 }} />
-                <Text style={styles.infoTitleText}>Konusu (AniList)</Text>
-              </View>
-              <Text style={styles.infoBodyText}>
-                {currentAnime?.description || currentAnime?.synopsis || route.params?.description || 'Bu animenin konusu henüz eklenmemiş. Bölümü izleyerek maceraya hemen ortak olabilirsiniz.'}
-              </Text>
-            </View>
-
-            <View style={styles.detailsDivider} />
-
-            {/* Episodes List */}
-            <Text style={styles.sectionTitle}>Bölümler</Text>
-            <FlatList
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.episodesListContainer}
-              data={episodes}
-              keyExtractor={(ep, index) => ep._id ? String(ep._id) : (ep.episode_number ? String(ep.episode_number) : String(index))}
-              initialNumToRender={10}
-              maxToRenderPerBatch={10}
-              windowSize={5}
-              renderItem={({ item: ep }) => {
-                const isActive = currentEpisodeNumber === ep.episode_number;
-                return (
-                  <TouchableOpacity 
-                    style={[styles.episodeCard, isActive && styles.episodeCardActive]}
-                    disabled={isInlineResolving}
-                    onPress={() => {
-                      if (isActive) return;
-                      handleTransitionToEpisode(ep.episode_number);
-                    }}
-                  >
-                    <Image 
-                      source={{ uri: ep.thumbnail || currentAnime?.bannerImage || currentAnime?.coverImage || 'https://via.placeholder.com/150' }} 
-                      style={styles.episodeImage} 
-                    />
-                    <View style={styles.episodeOverlay}>
-                      <Text style={[styles.episodeCardTitle, isActive && styles.episodeCardTitleActive]} numberOfLines={2}>
-                        {cleanEpTitle(ep.episode_title) || `${ep.episode_number}. Bölüm`}
-                      </Text>
-                      {isActive && <Ionicons name="play-circle" size={20} color={COLORS.accent} style={{ marginTop: 4 }} />}
-                    </View>
-                  </TouchableOpacity>
-                );
-              }}
-            />
-
-            {/* Seasons Navigation */}
-            {seasons && seasons.length > 1 && (
-              <>
-                <View style={styles.detailsDivider} />
-                <Text style={styles.sectionTitle}>Sezonlar</Text>
-                <View style={styles.seasonsGrid}>
-                  {seasons.map((s, idx) => {
-                    // Check if current anime is this season
-                    // We can compare animeId with s._id
-                    const isCurrentSeason = animeId === s._id;
-                    return (
-                      <TouchableOpacity
-                        key={s._id}
-                        style={[styles.seasonButton, isCurrentSeason && styles.seasonButtonActive]}
-                        onPress={() => {
-                          if (isCurrentSeason) return;
-                          navigation.replace('AnimeDetail', { anime: { _id: s._id, title: s.label } });
-                        }}
-                      >
-                        <Text style={[styles.seasonButtonText, isCurrentSeason && styles.seasonButtonTextActive]} numberOfLines={1}>
-                          {s.label}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
+            {/* ── Flat Minimalist Episodes List ───────── */}
+            {episodes && episodes.length > 0 && (
+              <View style={styles.episodesSection}>
+                <View style={styles.episodesHeaderRow}>
+                  <Text style={styles.sectionTitle}>Bölümler</Text>
+                  <Text style={styles.episodesCountText}>
+                    {currentEpisodeNumber} / {episodes.length}
+                  </Text>
                 </View>
-              </>
-            )}
 
+                {episodes.map((ep, index) => {
+                  const isActive = currentEpisodeNumber === ep.episode_number;
+                  const thumbUri = ep.thumbnail || currentAnime?.bannerImage || currentAnime?.coverImage || null;
+                  return (
+                    <TouchableOpacity
+                      key={ep._id ? String(ep._id) : (ep.episode_number ? String(ep.episode_number) : String(index))}
+                      style={[styles.episodeRow, isActive && styles.episodeRowActive]}
+                      activeOpacity={0.75}
+                      disabled={isInlineResolving}
+                      onPress={() => {
+                        if (isActive) return;
+                        handleTransitionToEpisode(ep.episode_number);
+                      }}
+                    >
+                      <View style={styles.episodeThumbWrap}>
+                        {thumbUri ? (
+                          <Image
+                            source={{ uri: thumbUri }}
+                            style={styles.episodeThumbImg}
+                            contentFit="cover"
+                            transition={180}
+                          />
+                        ) : (
+                          <View style={styles.episodeThumbPlaceholder}>
+                            <Text style={styles.episodeThumbFallbackNum}>{ep.episode_number}</Text>
+                          </View>
+                        )}
+                        <View style={[styles.episodeNumPill, isActive && styles.episodeNumPillActive]}>
+                          <Text style={[styles.episodeNumPillText, isActive && styles.episodeNumPillTextActive]}>
+                            {ep.episode_number}
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View style={styles.episodeRowInfo}>
+                        <Text
+                          style={[styles.episodeRowTitle, isActive && styles.episodeRowTitleActive]}
+                          numberOfLines={2}
+                        >
+                          {cleanEpTitle(ep.episode_title) || `${ep.episode_number}. Bölüm`}
+                        </Text>
+                        <Text style={[styles.episodeRowSub, isActive && styles.episodeRowSubActive]} numberOfLines={1}>
+                          {isActive ? 'Şu an oynatılıyor' : (ep.release_date || `${ep.episode_number}. Bölüm · HD`)}
+                        </Text>
+                      </View>
+
+                      <Ionicons
+                        name={isActive ? 'volume-high' : 'play-circle-outline'}
+                        size={20}
+                        color={isActive ? COLORS.accent : COLORS.textMuted}
+                      />
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
           </ScrollView>
         )}
       </SafeAreaView>
+
+      {/* ── Season Picker Bottom Sheet ───────────────── */}
+      <Modal
+        visible={isSeasonModalVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setIsSeasonModalVisible(false)}
+      >
+        <TouchableOpacity
+          style={styles.seasonModalOverlay}
+          activeOpacity={1}
+          onPress={() => setIsSeasonModalVisible(false)}
+        >
+          <TouchableOpacity activeOpacity={1} style={styles.seasonSheet}>
+            <View style={styles.sheetHandle} />
+            <View style={styles.seasonSheetHeader}>
+              <Text style={styles.seasonSheetTitle}>Sezon Seç</Text>
+              <TouchableOpacity
+                style={styles.seasonSheetCloseBtn}
+                onPress={() => setIsSeasonModalVisible(false)}
+                activeOpacity={0.7}
+              >
+                <Ionicons name="close" size={18} color={COLORS.textSecondary} />
+              </TouchableOpacity>
+            </View>
+            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.seasonSheetList}>
+              {(seasons || []).map((s, idx) => {
+                if (!s) return null;
+                const isCurrentSeason = String(animeId) === String(s._id) || (currentAnilistId && String(s.anilist_id) === String(currentAnilistId));
+                const sTitle = s.label || s.title_english || s.title_romaji || s.title || `Sezon ${idx + 1}`;
+                const sThumb = s.cover_image || s.coverImage || currentAnime?.coverImage || null;
+                const sYear = s.startDate?.year || s.seasonYear || null;
+                const metaParts = [`Sezon ${idx + 1}`];
+                if (sYear) metaParts.push(String(sYear));
+                if (s.episodes > 0) metaParts.push(`${s.episodes} Bölüm`);
+
+                return (
+                  <TouchableOpacity
+                    key={s._id || idx}
+                    style={[styles.seasonSheetRow, isCurrentSeason && styles.seasonSheetRowActive]}
+                    activeOpacity={0.78}
+                    onPress={() => {
+                      setIsSeasonModalVisible(false);
+                      if (isCurrentSeason) return;
+                      navigation.replace('AnimeDetail', {
+                        anime: {
+                          _id: s._id,
+                          id: s.anilist_id || s._id,
+                          anilist_id: s.anilist_id || s._id,
+                          idMal: s.idMal || s.mal_id || null,
+                          title: sTitle,
+                          title_romaji: s.title_romaji || s.title || '',
+                          title_english: s.title_english || s.label || '',
+                          format: s.format || 'TV',
+                          startDate: s.startDate || null,
+                          seasonYear: s.seasonYear || null,
+                        },
+                      });
+                    }}
+                  >
+                    {sThumb ? (
+                      <Image source={{ uri: sThumb }} style={styles.seasonSheetThumb} contentFit="cover" />
+                    ) : (
+                      <View style={[styles.seasonSheetThumb, styles.seasonSheetThumbPlaceholder]}>
+                        <Text style={styles.seasonSheetThumbNum}>{idx + 1}</Text>
+                      </View>
+                    )}
+                    <View style={styles.seasonSheetInfo}>
+                      <Text style={[styles.seasonSheetName, isCurrentSeason && styles.seasonSheetNameActive]} numberOfLines={2}>
+                        {sTitle}
+                      </Text>
+                      <Text style={styles.seasonSheetMeta} numberOfLines={1}>
+                        {metaParts.join(' · ')}
+                      </Text>
+                    </View>
+                    {isCurrentSeason && (
+                      <Ionicons name="checkmark-circle" size={20} color={COLORS.textPrimary} />
+                    )}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </TouchableOpacity>
+        </TouchableOpacity>
+      </Modal>
 
       {/* Settings Bottom Sheet */}
       {isSettingsOpen && (
@@ -1256,6 +1505,7 @@ export default function WatchScreen({ route, navigation }) {
             isFullscreen && styles.bottomSheetLandscape,
             { transform: [{ translateY: slideAnim }] }
           ]}>
+            <View style={styles.sheetHandle} />
             <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
             {settingsTab === 'main' && (
               <View>
@@ -1457,17 +1707,28 @@ export default function WatchScreen({ route, navigation }) {
 
               console.log(`🚀 [WatchScreen Arka Plan Çözücü] Bölüm ${inlineTargetEp} akışı bulundu:`, finalUrl, 'Fansub:', detectedFansub);
 
-              // Backend cache'e kaydet
-              if (animeId && typeof cacheEpisodeVideoUrl === 'function') {
-                try {
-                  cacheEpisodeVideoUrl(animeId, inlineTargetEp, finalUrl, detectedFansub).catch(() => {});
-                } catch (e) {}
-              }
+              // Backend MongoDB cache'e kaydet (stream + m3u8 + fansub)
+              const activeAniId = currentAnilistId || currentAnime?.anilist_id || currentAnime?.id || null;
+              saveEpisodeStreamToDb({
+                anilistId: activeAniId,
+                animeId,
+                animeTitle: currentAnime?.title || route.params?.animeTitle,
+                titleRomaji: currentAnime?.title_romaji,
+                titleEnglish: currentAnime?.title_english,
+                episodeNumber: inlineTargetEp,
+                episodeTitle: cleanEpTitle(epTitle),
+                episodeUrl: inlineResolveUrl || epObj?.url || '',
+                streamUrl: data?.videoUrl || finalUrl,
+                m3u8Url: data?.videoUrl || finalUrl,
+                fansub: detectedFansub,
+                provider: data?.sourceType || 'AitrVip',
+              }).catch(() => {});
 
               setCurrentEpisodeNumber(inlineTargetEp);
               setCurrentEpisodeTitle(cleanEpTitle(epTitle));
               setCurrentVideoUrl(finalUrl);
               setCurrentEpisodeFansub(detectedFansub);
+              setCurrentVideoTimings(null);
               setCurrentStartAt(0);
 
               setIsInlineResolving(false);
@@ -1494,8 +1755,11 @@ export default function WatchScreen({ route, navigation }) {
 }
 
 const getRefererForUrl = (url) => {
-  if (!url) return 'https://optraco.top/';
+  if (!url) return 'https://www.tranimeizle.live/';
   try {
+    if (url.includes('tranimeizle.live') || url.includes('/api/watch/') || url.includes('/w/')) {
+      return 'https://www.tranimeizle.live/';
+    }
     if (url.includes('sibnet.ru')) {
       return 'https://video.sibnet.ru/';
     }
@@ -1510,7 +1774,7 @@ const getRefererForUrl = (url) => {
   } catch (e) {
     console.error('[getRefererForUrl] Error:', e);
   }
-  return 'https://optraco.top/';
+  return 'https://www.tranimeizle.live/';
 };
 
 const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, playerPrefs = {}, initialSkipTimes = null) => {
@@ -1522,6 +1786,8 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
     defaultSpeed: 1.0,
     clarityMode: 'off',
     autoSkipIntro: false,
+    autoNextEpisode: true,
+    defaultAspectMode: 'contain',
     ...playerPrefs
   };
   let btnSizeMultiplier = 1.0;
@@ -1549,68 +1815,71 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
       <script src="https://cdn.jsdelivr.net/npm/hls.js@1.4.12/dist/hls.min.js"></script>
       <style>
         :root {
-          --accent-color: #FF6B00;
+          --accent-color: #F43F5E;
+          --accent-glow: rgba(244, 63, 94, 0.30);
+          --glass-bg: rgba(16, 16, 20, 0.58);
+          --glass-border: rgba(255, 255, 255, 0.14);
           --btn-pref-scale: ${btnSizeMultiplier};
 
-          /* Normal / Compact Mode (Portrait embed) */
-          --center-btn-size: calc(36px * var(--btn-pref-scale));
-          --play-btn-size: calc(48px * var(--btn-pref-scale));
-          --center-icon-size: calc(18px * var(--btn-pref-scale));
-          --play-icon-size: calc(24px * var(--btn-pref-scale));
-          --center-gap: 16px;
-          --btn-label-size: calc(7.5px * var(--btn-pref-scale));
-          --top-btn-pad: 6px;
-          --top-btn-icon: 18px;
+          /* Portrait Embed Mode */
+          --center-btn-size: calc(40px * var(--btn-pref-scale));
+          --play-btn-size: calc(52px * var(--btn-pref-scale));
+          --center-icon-size: calc(20px * var(--btn-pref-scale));
+          --play-icon-size: calc(22px * var(--btn-pref-scale));
+          --center-gap: 24px;
+          --btn-label-size: calc(8px * var(--btn-pref-scale));
+          --top-btn-size: 34px;
+          --top-btn-icon: 16px;
           --top-gap: 8px;
-          --top-offset: 10px;
-          --bottom-offset: 10px;
-          --bottom-pad: 0 12px;
-          --time-font-size: 11px;
-          --progress-height: 4px;
-          --progress-hover-height: 6px;
-          --progress-knob-size: 11px;
+          --top-offset: 12px;
+          --bottom-offset: 8px;
+          --bottom-pad: 0 14px;
+          --time-font-size: 11.5px;
+          --progress-height: 3.5px;
+          --progress-hover-height: 5.5px;
+          --progress-knob-size: 12px;
         }
 
-        /* Fullscreen / Spacious Mode */
+        /* Fullscreen / Landscape Cinema Mode */
         body.is-fullscreen,
         body.is-spacious,
         .player-container.fullscreen {
-          --center-btn-size: calc(56px * var(--btn-pref-scale));
-          --play-btn-size: calc(72px * var(--btn-pref-scale));
+          --center-btn-size: calc(54px * var(--btn-pref-scale));
+          --play-btn-size: calc(68px * var(--btn-pref-scale));
           --center-icon-size: calc(26px * var(--btn-pref-scale));
-          --play-icon-size: calc(36px * var(--btn-pref-scale));
-          --center-gap: 36px;
+          --play-icon-size: calc(30px * var(--btn-pref-scale));
+          --center-gap: 44px;
           --btn-label-size: calc(9.5px * var(--btn-pref-scale));
-          --top-btn-pad: 8px;
-          --top-btn-icon: 22px;
-          --top-gap: 14px;
+          --top-btn-size: 40px;
+          --top-btn-icon: 19px;
+          --top-gap: 10px;
           --top-offset: 18px;
           --bottom-offset: 16px;
-          --bottom-pad: 0 24px;
+          --bottom-pad: 0 26px;
           --time-font-size: 13px;
-          --progress-height: 6px;
-          --progress-hover-height: 8px;
-          --progress-knob-size: 15px;
+          --progress-height: 4.5px;
+          --progress-hover-height: 7px;
+          --progress-knob-size: 14px;
         }
 
         @media (min-height: 290px) and (min-width: 480px) {
           :root {
-            --center-btn-size: calc(56px * var(--btn-pref-scale));
-            --play-btn-size: calc(72px * var(--btn-pref-scale));
+            --center-btn-size: calc(54px * var(--btn-pref-scale));
+            --play-btn-size: calc(68px * var(--btn-pref-scale));
             --center-icon-size: calc(26px * var(--btn-pref-scale));
-            --play-icon-size: calc(36px * var(--btn-pref-scale));
-            --center-gap: 36px;
+            --play-icon-size: calc(30px * var(--btn-pref-scale));
+            --center-gap: 44px;
             --btn-label-size: calc(9.5px * var(--btn-pref-scale));
-            --top-btn-pad: 8px;
-            --top-btn-icon: 22px;
-            --top-gap: 14px;
+            --top-btn-size: 40px;
+            --top-btn-icon: 19px;
+            --top-gap: 10px;
             --top-offset: 18px;
             --bottom-offset: 16px;
-            --bottom-pad: 0 24px;
+            --bottom-pad: 0 26px;
             --time-font-size: 13px;
-            --progress-height: 6px;
-            --progress-hover-height: 8px;
-            --progress-knob-size: 15px;
+            --progress-height: 4.5px;
+            --progress-hover-height: 7px;
+            --progress-knob-size: 14px;
           }
         }
 
@@ -1645,27 +1914,28 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
         }
         .loading-overlay {
           position: absolute; top: 0; left: 0; width: 100%; height: 100%;
-          background: #000; z-index: 50; display: flex; flex-direction: column;
+          background: rgba(0, 0, 0, 0.55); z-index: 50; display: flex; flex-direction: column;
           justify-content: center; align-items: center; pointer-events: none;
-          transition: opacity 0.15s ease;
+          transition: opacity 0.18s ease;
         }
         .spinner {
-          width: 38px; height: 38px; border: 3px solid rgba(255,255,255,0.15);
+          width: 34px; height: 34px; border: 2.5px solid rgba(255,255,255,0.14);
           border-top-color: var(--accent-color); border-radius: 50%;
-          animation: spin 0.8s linear infinite;
-          margin-bottom: 8px;
+          animation: spin 0.75s linear infinite;
         }
         @keyframes spin { 100% { transform: rotate(360deg); } }
-        .loading-text {
-          color: #fff; font-size: 13px; font-weight: 500; opacity: 0.85;
-          letter-spacing: 0.5px;
-        }
         .controls-overlay {
           position: absolute; top: 0; left: 0; width: 100%; height: 100%;
           z-index: 10; opacity: 1; visibility: visible;
-          transition: opacity 0.12s linear, visibility 0.12s linear;
+          transition: opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.18s ease;
           pointer-events: auto;
-          background: rgba(0, 0, 0, 0.40);
+          background: linear-gradient(
+            180deg,
+            rgba(10, 10, 12, 0.72) 0%,
+            rgba(10, 10, 12, 0.12) 28%,
+            rgba(10, 10, 12, 0.14) 64%,
+            rgba(10, 10, 12, 0.88) 100%
+          );
           transform: translateZ(0);
           will-change: opacity;
           touch-action: manipulation;
@@ -1682,152 +1952,203 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
           transform: translateZ(0);
         }
         .control-btn {
-          background: rgba(255, 255, 255, 0.16);
+          width: var(--top-btn-size); height: var(--top-btn-size);
+          background: var(--glass-bg);
           backdrop-filter: blur(14px);
           -webkit-backdrop-filter: blur(14px);
-          border: 1px solid rgba(255, 255, 255, 0.28);
-          color: #FFFFFF !important;
-          cursor: pointer; padding: var(--top-btn-pad); border-radius: 50%;
+          border: 1px solid var(--glass-border);
+          color: #F5F5F7 !important;
+          cursor: pointer; padding: 0; border-radius: 50%;
           display: flex; align-items: center; justify-content: center;
-          transition: background 0.12s ease, transform 0.08s ease, border-color 0.12s ease;
+          transition: background 0.14s ease, transform 0.1s ease, border-color 0.14s ease;
           outline: none;
-          box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
           touch-action: manipulation;
         }
         .control-btn svg {
           width: var(--top-btn-icon); height: var(--top-btn-icon);
           display: block; pointer-events: none;
-          color: #FFFFFF !important;
-          stroke: #FFFFFF !important;
-        }
-        .control-btn:hover {
-          background: rgba(255, 255, 255, 0.28);
-          border-color: rgba(255, 255, 255, 0.5);
+          color: #F5F5F7 !important;
+          stroke: #F5F5F7 !important;
         }
         .control-btn:active {
-          transform: scale(0.92);
-          background: rgba(255, 255, 255, 0.38);
+          transform: scale(0.90);
+          background: rgba(255, 255, 255, 0.22);
         }
         #btn-settings:active svg {
-          transform: rotate(30deg);
+          transform: rotate(35deg);
         }
         .center-controls {
           position: absolute; top: 50%; left: 50%;
           transform: translate(-50%, -50%) translateZ(0);
-          display: flex; align-items: center; gap: var(--center-gap); z-index: 15;
+          display: flex; align-items: center; justify-content: center;
+          gap: var(--center-gap); z-index: 15;
           will-change: transform;
         }
         .center-btn {
-          background: rgba(255, 255, 255, 0.15);
-          backdrop-filter: blur(16px);
-          -webkit-backdrop-filter: blur(16px);
-          border: 1.2px solid rgba(255, 255, 255, 0.28);
-          color: #FFFFFF !important;
+          background: rgba(16, 16, 20, 0.44);
+          backdrop-filter: blur(14px);
+          -webkit-backdrop-filter: blur(14px);
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          color: #F5F5F7 !important;
           width: var(--center-btn-size); height: var(--center-btn-size); border-radius: 50%;
           position: relative; display: flex; align-items: center; justify-content: center;
           cursor: pointer;
-          box-shadow: 0 4px 20px rgba(0, 0, 0, 0.42);
-          transition: transform 0.1s ease, background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+          transition: transform 0.1s ease, background 0.14s ease, border-color 0.14s ease;
           will-change: transform; touch-action: manipulation;
         }
-        .center-btn:hover {
-          background: rgba(255, 255, 255, 0.26);
-          border-color: rgba(255, 255, 255, 0.5);
-        }
         .center-btn:active {
-          transform: scale(0.92);
-          background: rgba(255, 255, 255, 0.36);
+          transform: scale(0.88);
+          background: rgba(255, 255, 255, 0.20);
         }
         .center-btn svg {
           width: var(--center-icon-size); height: var(--center-icon-size);
           display: block; pointer-events: none;
-          color: #FFFFFF !important;
-          stroke: #FFFFFF !important;
-        }
-        .center-btn svg line {
-          stroke: #FFFFFF !important;
-        }
-        .center-btn svg polygon {
-          fill: #FFFFFF !important;
-          stroke: #FFFFFF !important;
+          color: #F5F5F7 !important;
+          stroke: #F5F5F7 !important;
         }
         .center-btn .btn-label {
           position: absolute; font-size: var(--btn-label-size); font-weight: 800;
-          color: #FFFFFF !important; top: 52%; left: 50%; transform: translate(-50%, -50%);
-          letter-spacing: -0.5px; pointer-events: none;
-          text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+          color: #F5F5F7 !important; top: 53%; left: 50%; transform: translate(-50%, -50%);
+          letter-spacing: -0.4px; pointer-events: none;
+          font-variant-numeric: tabular-nums;
         }
         .play-btn {
           width: var(--play-btn-size); height: var(--play-btn-size);
-          background: rgba(255, 255, 255, 0.24);
-          border: 1.6px solid rgba(255, 255, 255, 0.44);
-          box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
-        }
-        .play-btn:hover {
-          background: rgba(255, 255, 255, 0.35);
-          border-color: rgba(255, 255, 255, 0.65);
+          background: rgba(245, 245, 247, 0.94);
+          border: none;
+          box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
         }
         .play-btn:active {
-          background: rgba(255, 255, 255, 0.45);
+          transform: scale(0.90);
+          background: #FFFFFF;
         }
         .play-btn svg {
           width: var(--play-icon-size); height: var(--play-icon-size);
-          color: #FFFFFF !important;
-          fill: #FFFFFF !important;
+          color: #0A0A0C !important;
+          fill: #0A0A0C !important;
+        }
+        .play-btn #play-icon {
+          margin-left: 2px;
         }
         .play-btn svg polygon,
         .play-btn svg rect {
-          fill: #FFFFFF !important;
+          fill: #0A0A0C !important;
           stroke: none !important;
         }
         .bottom-controls {
           position: absolute; bottom: var(--bottom-offset); left: 0; width: 100%;
-          display: flex; flex-direction: column; z-index: 15;
+          display: flex; flex-direction: column; gap: 6px; z-index: 15;
           padding: var(--bottom-pad); box-sizing: border-box;
           transform: translateZ(0);
         }
+        .bottom-bar-row {
+          display: flex; align-items: center; justify-content: space-between;
+          width: 100%; gap: 10px;
+        }
+        .bottom-right-actions {
+          display: flex; align-items: center; gap: 8px;
+        }
         .time-display {
-          color: #fff; font-size: var(--time-font-size); font-weight: 500;
-          margin-bottom: 5px; pointer-events: none;
-          text-shadow: 0 1px 2px rgba(0,0,0,0.9); letter-spacing: 0.3px;
+          color: rgba(245, 245, 247, 0.92);
+          font-size: var(--time-font-size); font-weight: 600;
+          pointer-events: none; letter-spacing: 0.2px;
+          font-variant-numeric: tabular-nums;
+        }
+        .next-ep-pill {
+          display: flex; align-items: center; gap: 5px;
+          background: var(--glass-bg);
+          backdrop-filter: blur(12px);
+          -webkit-backdrop-filter: blur(12px);
+          border: 1px solid var(--glass-border);
+          color: #F5F5F7;
+          border-radius: 999px;
+          padding: 4px 10px;
+          font-size: 11px; font-weight: 600;
+          cursor: pointer; touch-action: manipulation;
+          transition: transform 0.1s ease, background 0.14s ease;
+        }
+        body.is-fullscreen .next-ep-pill,
+        body.is-spacious .next-ep-pill {
+          padding: 6px 13px; font-size: 12.5px;
+        }
+        .next-ep-pill:active {
+          transform: scale(0.92);
+          background: rgba(255, 255, 255, 0.20);
+        }
+        .next-ep-pill svg {
+          width: 12px; height: 12px; pointer-events: none;
+        }
+        .bottom-icon-btn {
+          width: 30px; height: 30px;
+          background: transparent;
+          border: none;
+          color: #F5F5F7;
+          border-radius: 50%;
+          display: flex; align-items: center; justify-content: center;
+          cursor: pointer; padding: 0; touch-action: manipulation;
+          transition: transform 0.1s ease, background 0.14s ease;
+        }
+        body.is-fullscreen .bottom-icon-btn,
+        body.is-spacious .bottom-icon-btn {
+          width: 36px; height: 36px;
+        }
+        .bottom-icon-btn:active {
+          transform: scale(0.88);
+          background: rgba(255, 255, 255, 0.14);
+        }
+        .bottom-icon-btn svg {
+          width: 18px; height: 18px; pointer-events: none;
+          stroke: #F5F5F7 !important;
+        }
+        body.is-fullscreen .bottom-icon-btn svg,
+        body.is-spacious .bottom-icon-btn svg {
+          width: 21px; height: 21px;
         }
         .progress-bar-container {
           position: relative; width: 100%; height: var(--progress-height);
           background: rgba(255, 255, 255, 0.22); cursor: pointer;
           transition: height 0.12s ease; pointer-events: auto;
-          border-radius: 3px; transform: translateZ(0);
+          border-radius: 999px; transform: translateZ(0);
           touch-action: none;
+        }
+        /* Invisible generous thumb hit area */
+        .progress-bar-container::before {
+          content: '';
+          position: absolute; top: -12px; bottom: -12px; left: 0; right: 0;
         }
         .progress-bar-container:hover, .progress-bar-container.seeking {
           height: var(--progress-hover-height);
         }
         .progress-fill {
           position: absolute; top: 0; left: 0; height: 100%; width: 0%;
-          background: var(--accent-color); z-index: 2; border-radius: 3px;
+          background: var(--accent-color); z-index: 2; border-radius: 999px;
         }
         .buffer-fill {
           position: absolute; top: 0; left: 0; height: 100%; width: 0%;
-          background: rgba(255, 255, 255, 0.35); z-index: 1; border-radius: 3px;
+          background: rgba(255, 255, 255, 0.34); z-index: 1; border-radius: 999px;
         }
         .progress-knob {
           position: absolute; top: 50%; left: 0%;
           width: var(--progress-knob-size); height: var(--progress-knob-size);
-          border-radius: 50%; background: #fff; border: 2px solid var(--accent-color);
-          box-shadow: 0 1px 4px rgba(0,0,0,0.4); z-index: 5;
-          transform: translate(-50%, -50%) scale(0);
-          transition: transform 0.1s ease; pointer-events: none;
+          border-radius: 50%; background: #F5F5F7;
+          box-shadow: 0 1px 6px rgba(0, 0, 0, 0.55); z-index: 5;
+          transform: translate(-50%, -50%) scale(0.82);
+          transition: transform 0.12s ease, box-shadow 0.12s ease; pointer-events: none;
         }
         .progress-bar-container:hover .progress-knob,
         .progress-bar-container.seeking .progress-knob {
-          transform: translate(-50%, -50%) scale(1);
+          transform: translate(-50%, -50%) scale(1.25);
+          box-shadow: 0 0 0 6px var(--accent-glow), 0 2px 8px rgba(0, 0, 0, 0.55);
         }
         .progress-tooltip {
-          position: absolute; bottom: 18px; background: rgba(0, 0, 0, 0.88);
-          color: #fff; padding: 4px 8px; border-radius: 5px;
-          font-size: 11px; font-weight: 600; pointer-events: none;
+          position: absolute; bottom: 20px; background: rgba(16, 16, 20, 0.92);
+          backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+          color: #F5F5F7; padding: 4px 10px; border-radius: 999px;
+          font-size: 11px; font-weight: 700; pointer-events: none;
           display: none; z-index: 100; transform: translateX(-50%);
-          border: 1px solid rgba(255, 255, 255, 0.2);
-          box-shadow: 0 2px 8px rgba(0,0,0,0.5); white-space: nowrap;
+          border: 1px solid rgba(255, 255, 255, 0.16);
+          font-variant-numeric: tabular-nums;
+          box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55); white-space: nowrap;
         }
 
         /* Double Tap & Swipe HUD */
@@ -1835,21 +2156,21 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
           position: absolute; top: 0; bottom: 0; width: 32%;
           display: flex; flex-direction: column; align-items: center; justify-content: center;
           z-index: 8; opacity: 0; pointer-events: none;
-          background: radial-gradient(circle, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0) 70%);
+          background: radial-gradient(circle, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0) 70%);
           transition: opacity 0.15s ease;
         }
         .double-tap-overlay.left { left: 0; border-radius: 0 50% 50% 0; }
         .double-tap-overlay.right { right: 0; border-radius: 50% 0 0 50%; }
         .double-tap-overlay.active { opacity: 1; }
         .ripple-container {
-          position: absolute; width: 70px; height: 70px; display: flex; align-items: center; justify-content: center;
+          position: absolute; width: 68px; height: 68px; display: flex; align-items: center; justify-content: center;
         }
         body.is-fullscreen .ripple-container, body.is-spacious .ripple-container {
-          width: 100px; height: 100px;
+          width: 96px; height: 96px;
         }
         .ripple-circle {
           position: absolute; width: 100%; height: 100%; border-radius: 50%;
-          background: rgba(255, 255, 255, 0.2); transform: scale(0);
+          background: rgba(255, 255, 255, 0.18); transform: scale(0);
         }
         .double-tap-overlay.active .ripple-circle:nth-child(1) {
           animation: rippleEffect 0.5s cubic-bezier(0.1, 0.8, 0.3, 1) forwards;
@@ -1866,69 +2187,71 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
         }
         .double-tap-text {
           display: flex; flex-direction: row; align-items: center; gap: 4px;
-          color: #fff; font-size: 12px; font-weight: 700; text-shadow: 0 1px 3px rgba(0,0,0,0.8);
+          color: #F5F5F7; font-size: 12px; font-weight: 700;
+          font-variant-numeric: tabular-nums;
+          text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
           z-index: 9;
         }
         body.is-fullscreen .double-tap-text, body.is-spacious .double-tap-text {
           font-size: 15px;
         }
-        .double-tap-text svg {
-          width: 16px; height: 16px;
-        }
+        .double-tap-text svg { width: 16px; height: 16px; }
         body.is-fullscreen .double-tap-text svg, body.is-spacious .double-tap-text svg {
           width: 20px; height: 20px;
         }
         .swipe-hud {
           position: absolute; top: 16px; left: 50%;
           transform: translateX(-50%) scale(0.92);
-          background: rgba(20, 20, 25, 0.68);
+          background: rgba(14, 14, 18, 0.82);
           backdrop-filter: blur(16px);
           -webkit-backdrop-filter: blur(16px);
-          border: 1px solid rgba(255, 255, 255, 0.28);
-          border-radius: 12px; padding: 6px 16px;
-          display: flex; flex-direction: column; align-items: center; justify-content: center;
+          border: 1px solid rgba(255, 255, 255, 0.16);
+          border-radius: 999px; padding: 6px 18px;
+          display: flex; flex-direction: row; align-items: baseline; justify-content: center; gap: 8px;
           z-index: 40; pointer-events: none; opacity: 0;
-          transition: opacity 0.12s, transform 0.12s;
-          box-shadow: 0 4px 18px rgba(0, 0, 0, 0.55);
+          transition: opacity 0.12s ease, transform 0.12s ease;
+          box-shadow: 0 6px 22px rgba(0, 0, 0, 0.55);
+          font-variant-numeric: tabular-nums;
         }
         body.is-fullscreen .swipe-hud, body.is-spacious .swipe-hud {
-          top: 24px; padding: 8px 20px;
+          top: 22px; padding: 8px 22px;
         }
         .swipe-hud.active {
           opacity: 1; transform: translateX(-50%) scale(1);
         }
         .swipe-hud-time {
-          color: #ffffff; font-size: 14px; font-weight: 700;
+          color: #F5F5F7; font-size: 14px; font-weight: 700;
         }
         body.is-fullscreen .swipe-hud-time, body.is-spacious .swipe-hud-time {
-          font-size: 17px;
+          font-size: 16px;
         }
         .swipe-hud-change {
-          color: var(--accent-color); font-size: 11px; font-weight: 600; margin-top: 1px;
+          color: var(--accent-color); font-size: 12px; font-weight: 700;
         }
 
-        /* Frosted Glass Skip Intro Button */
+        /* Crisp Cinema Skip Intro Pill */
         .skip-intro-btn {
           position: absolute;
-          bottom: calc(var(--bottom-offset) + 38px);
-          right: 20px;
+          bottom: calc(var(--bottom-offset) + 48px);
+          right: 16px;
           display: none;
           align-items: center;
-          gap: 8px;
-          background: rgba(20, 20, 25, 0.72);
-          backdrop-filter: blur(16px);
-          -webkit-backdrop-filter: blur(16px);
-          border: 1px solid rgba(255, 255, 255, 0.35);
-          border-radius: 9999px;
+          gap: 7px;
+          background: rgba(245, 245, 247, 0.94);
+          backdrop-filter: blur(14px);
+          -webkit-backdrop-filter: blur(14px);
+          border: none;
+          border-radius: 999px;
           padding: 7px 15px;
-          color: #FFFFFF !important;
+          color: #0A0A0C !important;
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-          font-size: 12.5px;
+          font-size: 12px;
           font-weight: 700;
+          letter-spacing: 0.1px;
           cursor: pointer;
           z-index: 35;
-          box-shadow: 0 4px 18px rgba(0, 0, 0, 0.6);
-          transition: transform 0.15s ease, background 0.15s ease, opacity 0.2s ease;
+          box-shadow: 0 6px 22px rgba(0, 0, 0, 0.55);
+          transition: transform 0.12s ease, background 0.14s ease, opacity 0.2s ease;
           touch-action: manipulation;
           user-select: none;
           -webkit-user-select: none;
@@ -1937,75 +2260,74 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
           display: flex;
         }
         .skip-intro-btn.auto-counting {
-          background: rgba(30, 30, 40, 0.90);
-          border-color: rgba(255, 255, 255, 0.7);
-          box-shadow: 0 4px 22px rgba(0, 0, 0, 0.75), 0 0 14px rgba(255, 255, 255, 0.22);
+          background: rgba(16, 16, 20, 0.90);
+          border: 1px solid rgba(244, 63, 94, 0.72);
+          color: #F5F5F7 !important;
+          box-shadow: 0 6px 24px rgba(0, 0, 0, 0.7), 0 0 14px var(--accent-glow);
         }
-        .skip-intro-btn.auto-counting svg {
-          animation: pulseSkipIcon 1s infinite ease-in-out;
+        .skip-intro-btn.auto-counting span {
+          color: #F5F5F7 !important;
         }
-        @keyframes pulseSkipIcon {
-          0%, 100% { transform: scale(1); opacity: 0.9; }
-          50% { transform: scale(1.22); opacity: 1; }
+        .skip-intro-btn.auto-counting svg polygon {
+          fill: #F43F5E !important;
         }
-        .skip-intro-btn:hover {
-          background: rgba(40, 40, 45, 0.88);
-          border-color: rgba(255, 255, 255, 0.6);
-          transform: scale(1.04);
+        .skip-intro-btn.auto-counting svg line {
+          stroke: #F43F5E !important;
         }
         .skip-intro-btn:active {
-          transform: scale(0.95);
-          background: rgba(255, 255, 255, 0.25);
+          transform: scale(0.93);
         }
         .skip-intro-btn svg {
-          width: 15px;
-          height: 15px;
-          fill: #FFFFFF !important;
-          stroke: none !important;
+          width: 14px; height: 14px;
           pointer-events: none;
         }
+        .skip-intro-btn svg polygon {
+          fill: #0A0A0C !important; stroke: none !important;
+        }
+        .skip-intro-btn svg line {
+          stroke: #0A0A0C !important;
+        }
         .skip-intro-btn span {
-          color: #FFFFFF !important;
+          color: #0A0A0C !important;
           pointer-events: none;
         }
 
         body.is-fullscreen .skip-intro-btn,
         body.is-spacious .skip-intro-btn {
-          bottom: calc(var(--bottom-offset) + 52px);
-          right: 32px;
-          padding: 10px 20px;
-          font-size: 14px;
+          bottom: calc(var(--bottom-offset) + 64px);
+          right: 28px;
+          padding: 9px 19px;
+          font-size: 13.5px;
         }
         body.is-fullscreen .skip-intro-btn svg,
         body.is-spacious .skip-intro-btn svg {
-          width: 18px;
-          height: 18px;
+          width: 16px; height: 16px;
         }
 
-        /* Frosted Glass Skip Intro Toast */
+        /* Minimal Obsidian Toast (Skip Intro / Aspect Mode) */
         .skip-intro-toast {
           position: absolute;
-          bottom: calc(var(--bottom-offset) + 38px);
-          left: 20px;
+          bottom: calc(var(--bottom-offset) + 48px);
+          left: 16px;
           display: flex;
           align-items: center;
-          gap: 8px;
-          background: rgba(20, 20, 25, 0.88);
+          gap: 7px;
+          background: rgba(16, 16, 20, 0.88);
           backdrop-filter: blur(16px);
           -webkit-backdrop-filter: blur(16px);
-          border: 1px solid rgba(255, 255, 255, 0.35);
-          border-radius: 9999px;
-          padding: 7px 16px;
-          color: #FFFFFF !important;
+          border: 1px solid rgba(255, 255, 255, 0.16);
+          border-radius: 999px;
+          padding: 6px 14px;
+          color: #F5F5F7 !important;
           font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-          font-size: 13px;
-          font-weight: 700;
+          font-size: 12px;
+          font-weight: 600;
           z-index: 45;
-          box-shadow: 0 4px 18px rgba(0, 0, 0, 0.7);
+          box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
           opacity: 0;
-          transform: translateY(10px);
+          transform: translateY(8px);
           pointer-events: none;
-          transition: opacity 0.25s ease, transform 0.25s ease;
+          transition: opacity 0.2s ease, transform 0.2s ease;
           user-select: none;
           -webkit-user-select: none;
         }
@@ -2014,22 +2336,20 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
           transform: translateY(0);
         }
         .skip-intro-toast svg {
-          width: 15px;
-          height: 15px;
-          fill: #FFFFFF !important;
-          stroke: none !important;
+          width: 14px; height: 14px;
+        }
+        .skip-intro-toast svg polygon {
+          fill: var(--accent-color) !important; stroke: none !important;
+        }
+        .skip-intro-toast svg line {
+          stroke: var(--accent-color) !important;
         }
         body.is-fullscreen .skip-intro-toast,
         body.is-spacious .skip-intro-toast {
-          bottom: calc(var(--bottom-offset) + 52px);
-          left: 32px;
-          padding: 10px 22px;
-          font-size: 14.5px;
-        }
-        body.is-fullscreen .skip-intro-toast svg,
-        body.is-spacious .skip-intro-toast svg {
-          width: 18px;
-          height: 18px;
+          bottom: calc(var(--bottom-offset) + 64px);
+          left: 28px;
+          padding: 8px 18px;
+          font-size: 13.5px;
         }
       </style>
     </head>
@@ -2038,45 +2358,52 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
         <video id="player" playsinline preload="auto"></video>
         <div class="loading-overlay" id="loading-overlay">
           <div class="spinner"></div>
-          <div class="loading-text">Yükleniyor...</div>
         </div>
         <div class="click-backdrop" id="click-backdrop"></div>
         <div class="controls-overlay" id="controls-overlay">
           <div class="top-controls">
-            <button class="control-btn" id="btn-settings" aria-label="Ayarlar">
-              <svg viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+            <button class="control-btn" id="btn-aspect" aria-label="Ekran Oranı">
+              <svg viewBox="0 0 24 24" fill="none" stroke="#F5F5F7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"></rect><polyline points="9 9 6 9 6 12"></polyline><polyline points="15 15 18 15 18 12"></polyline></svg>
             </button>
-            <button class="control-btn" id="btn-fullscreen" aria-label="Tam Ekran">
-              <svg id="fs-icon-maximize" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path></svg>
-              <svg id="fs-icon-minimize" style="display: none;" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"></path></svg>
+            <button class="control-btn" id="btn-settings" aria-label="Ayarlar">
+              <svg viewBox="0 0 24 24" fill="none" stroke="#F5F5F7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
             </button>
           </div>
-          
+
           <div class="center-controls">
             <button class="center-btn" id="btn-rewind" aria-label="${prefs.skipInterval} Saniye Geri">
-              <svg viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="#F5F5F7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></svg>
               <span class="btn-label">${prefs.skipInterval}</span>
             </button>
             <button class="center-btn play-btn" id="btn-play-pause" aria-label="Oynat/Duraklat">
-              <svg id="play-icon" viewBox="0 0 24 24" fill="#FFFFFF" stroke="none"><polygon points="6 3 20 12 6 21 6 3" fill="#FFFFFF"></polygon></svg>
-              <svg id="pause-icon" style="display: none;" viewBox="0 0 24 24" fill="#FFFFFF" stroke="none"><rect x="6" y="4" width="4" height="16" rx="1" fill="#FFFFFF"></rect><rect x="14" y="4" width="4" height="16" rx="1" fill="#FFFFFF"></rect></svg>
+              <svg id="play-icon" viewBox="0 0 24 24" fill="#0A0A0C" stroke="none"><polygon points="6 3 20 12 6 21 6 3"></polygon></svg>
+              <svg id="pause-icon" style="display: none;" viewBox="0 0 24 24" fill="#0A0A0C" stroke="none"><rect x="6" y="4" width="4" height="16" rx="1.2"></rect><rect x="14" y="4" width="4" height="16" rx="1.2"></rect></svg>
             </button>
             <button class="center-btn" id="btn-forward" aria-label="${prefs.skipInterval} Saniye İleri">
-              <svg viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="#F5F5F7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path></svg>
               <span class="btn-label">${prefs.skipInterval}</span>
             </button>
-            <button class="center-btn" id="btn-next-episode" aria-label="Sonraki Bölüm">
-              <svg viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4" fill="#FFFFFF"></polygon><line x1="19" y1="5" x2="19" y2="19" stroke="#FFFFFF"></line></svg>
-            </button>
           </div>
-          
+
           <div class="bottom-controls">
-            <div class="time-display" id="time-display">00:00 / 00:00</div>
             <div class="progress-bar-container" id="progress-bar">
               <div class="buffer-fill" id="buffer-fill"></div>
               <div class="progress-fill" id="progress-fill"></div>
               <div class="progress-knob" id="progress-knob"></div>
               <div class="progress-tooltip" id="progress-tooltip">00:00</div>
+            </div>
+            <div class="bottom-bar-row">
+              <div class="time-display" id="time-display">00:00 / 00:00</div>
+              <div class="bottom-right-actions">
+                <button class="next-ep-pill" id="btn-next-episode" aria-label="Sonraki Bölüm">
+                  <span>Sonraki</span>
+                  <svg viewBox="0 0 24 24" fill="#F5F5F7" stroke="#F5F5F7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>
+                </button>
+                <button class="bottom-icon-btn" id="btn-fullscreen" aria-label="Tam Ekran">
+                  <svg id="fs-icon-maximize" viewBox="0 0 24 24" fill="none" stroke="#F5F5F7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path></svg>
+                  <svg id="fs-icon-minimize" style="display: none;" viewBox="0 0 24 24" fill="none" stroke="#F5F5F7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"></path></svg>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -2249,6 +2576,9 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
         };
 
         window.setSkipTimes = function(data) {
+          if (typeof data === 'string') {
+            try { data = JSON.parse(data); } catch(e) { data = null; }
+          }
           currentSkipTimes = data;
           hasSkippedIntro = false;
           cancelAutoSkipCountdown();
@@ -2323,12 +2653,39 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
               levelLoadingTimeOut: 12000,
               fragLoadingMaxRetry: 5,
               levelLoadingMaxRetry: 5,
-              capLevelToPlayerSize: ${activeClarity === 'ai-native' ? 'false' : 'true'}
+              capLevelToPlayerSize: ${activeClarity === 'ai-native' ? 'false' : 'true'},
+              xhrSetup: function(xhr, reqUrl) {
+                if (reqUrl && reqUrl.indexOf('tranimeizle.') !== -1) {
+                  xhr.withCredentials = true;
+                }
+              }
             };
             const hls = new Hls(hlsOptions);
             hlsInstance = hls;
-            hls.loadSource(videoUrl);
-            hls.attachMedia(video);
+            const startHls = (srcUrl) => {
+              hls.loadSource(srcUrl);
+              hls.attachMedia(video);
+            };
+            if (videoUrl && videoUrl.indexOf('/api/watch/') !== -1) {
+              fetch(videoUrl, { credentials: 'include' })
+                .then(res => res.text())
+                .then(rawPath => {
+                  const trimmed = (rawPath || '').trim();
+                  if (trimmed.indexOf('/w/') === 0) {
+                    startHls('https://www.tranimeizle.live' + trimmed);
+                  } else if (trimmed.indexOf('http') === 0) {
+                    startHls(trimmed);
+                  } else {
+                    startHls(videoUrl);
+                  }
+                })
+                .catch(err => {
+                  console.error('Watch API fetch error:', err);
+                  startHls(videoUrl);
+                });
+            } else {
+              startHls(videoUrl);
+            }
             
             hls.on(Hls.Events.MANIFEST_PARSED, function() {
               populateQualityLevels(hls.levels);
@@ -2430,7 +2787,10 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
         
         const btnRewind = document.getElementById('btn-rewind');
         const btnForward = document.getElementById('btn-forward');
-        const skipInterval = ${prefs.skipInterval};
+        let skipInterval = ${prefs.skipInterval};
+        let doubleTapEnabled = ${prefs.doubleTapEnabled ? 'true' : 'false'};
+        let swipeSeekEnabled = ${prefs.swipeSeekEnabled ? 'true' : 'false'};
+        let autoNextEpisode = ${prefs.autoNextEpisode !== false ? 'true' : 'false'};
         
         bindFastClick(btnRewind, () => {
           video.currentTime = Math.max(0, video.currentTime - skipInterval);
@@ -2443,7 +2803,25 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
         });
         
         const btnFullscreen = document.getElementById('btn-fullscreen');
+        const btnAspect = document.getElementById('btn-aspect');
         const container = document.getElementById('player-container');
+        let isFillMode = ${prefs.defaultAspectMode === 'cover' ? 'true' : 'false'};
+        video.style.objectFit = isFillMode ? 'cover' : 'contain';
+
+        video.addEventListener('ended', () => {
+          if (autoNextEpisode) {
+            sendToParent({ type: 'nextEpisode' });
+          }
+        });
+
+        if (btnAspect) {
+          bindFastClick(btnAspect, () => {
+            isFillMode = !isFillMode;
+            video.style.objectFit = isFillMode ? 'cover' : 'contain';
+            showSkipToast(isFillMode ? 'Ekranı Doldur' : 'Orijinal Oran');
+            resetControlsTimeout();
+          });
+        }
         
         bindFastClick(btnFullscreen, () => {
           toggleFullscreen();
@@ -2574,7 +2952,11 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
           }
 
           if (Math.abs(current - lastSentTime) > 1.2) {
-            sendToParent({ type: 'timeupdate', currentTime: current });
+            sendToParent({
+              type: 'timeupdate',
+              currentTime: current,
+              duration: isFinite(video.duration) ? video.duration : 0,
+            });
             lastSentTime = current;
           }
         }, { passive: true });
@@ -2745,7 +3127,7 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
           }
 
           // 2. Double-tap detection (2nd tap within 280ms)
-          if (${prefs.doubleTapEnabled} && timeSinceLastTap < 280 && timeSinceLastTap > 0 && Math.abs(touchX - lastTapX) < 130 && (isLeftSide || isRightSide)) {
+          if (doubleTapEnabled && timeSinceLastTap < 280 && timeSinceLastTap > 0 && Math.abs(touchX - lastTapX) < 130 && (isLeftSide || isRightSide)) {
             // Cancel pending single tap toggle before controls ever show!
             if (singleTapTimer) {
               clearTimeout(singleTapTimer);
@@ -2792,7 +3174,7 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
             if (singleTapTimer) {
               clearTimeout(singleTapTimer);
             }
-            if (${prefs.doubleTapEnabled}) {
+            if (doubleTapEnabled) {
               singleTapTimer = setTimeout(() => {
                 showControls();
                 singleTapTimer = null;
@@ -2880,7 +3262,7 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
         let swipeCurrentTargetTime = 0;
         
         function handleSwipeStart(e) {
-          if (!${prefs.swipeSeekEnabled}) return;
+          if (!swipeSeekEnabled) return;
           if (e.target.closest('button, .progress-bar-container')) return;
           const touch = e.touches[0];
           swipeStartX = touch.clientX;
@@ -2891,7 +3273,7 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
         }
 
         function handleSwipeMove(e) {
-          if (!${prefs.swipeSeekEnabled} || swipeStartX === 0) return;
+          if (!swipeSeekEnabled || swipeStartX === 0) return;
           const touch = e.touches[0];
           const deltaX = touch.clientX - swipeStartX;
           const deltaY = touch.clientY - swipeStartY;
@@ -2919,7 +3301,7 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
         }
 
         function handleSwipeEnd(e) {
-          if (!${prefs.swipeSeekEnabled} || !isSwiping) {
+          if (!swipeSeekEnabled || !isSwiping) {
             swipeStartX = 0;
             return;
           }
@@ -2976,6 +3358,39 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
           }
         };
 
+        window.applyPlayerPrefs = function(p) {
+          if (!p || typeof p !== 'object') return;
+          if (typeof p.doubleTapEnabled === 'boolean') doubleTapEnabled = p.doubleTapEnabled;
+          if (typeof p.swipeSeekEnabled === 'boolean') swipeSeekEnabled = p.swipeSeekEnabled;
+          if (typeof p.autoNextEpisode === 'boolean') autoNextEpisode = p.autoNextEpisode;
+          if (typeof p.autoSkipIntro === 'boolean' && window.setAutoSkipIntro) {
+            window.setAutoSkipIntro(p.autoSkipIntro);
+          }
+          if (p.skipInterval && Number(p.skipInterval) > 0) {
+            skipInterval = Number(p.skipInterval);
+            document.querySelectorAll('.btn-label').forEach((el) => {
+              el.textContent = String(skipInterval);
+            });
+            const dtLeft = document.querySelector('#double-tap-left .double-tap-text span');
+            const dtRight = document.querySelector('#double-tap-right .double-tap-text span');
+            if (dtLeft) dtLeft.textContent = skipInterval + 's';
+            if (dtRight) dtRight.textContent = skipInterval + 's';
+          }
+          if (p.buttonSize && window.setButtonSize) {
+            window.setButtonSize(p.buttonSize);
+          }
+          if (p.clarityMode && window.setClarityMode) {
+            window.setClarityMode(p.clarityMode);
+          }
+          if (p.defaultSpeed && Number(p.defaultSpeed) > 0) {
+            video.playbackRate = Number(p.defaultSpeed);
+          }
+          if (p.defaultAspectMode) {
+            isFillMode = p.defaultAspectMode === 'cover';
+            video.style.objectFit = isFillMode ? 'cover' : 'contain';
+          }
+        };
+
         window.addEventListener('message', (event) => {
           try {
             let data = event.data;
@@ -2995,6 +3410,8 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
                 if (window.setSkipTimes) window.setSkipTimes(data.value);
               } else if (data.type === 'setAutoSkipIntro') {
                 if (window.setAutoSkipIntro) window.setAutoSkipIntro(data.value);
+              } else if (data.type === 'applyPlayerPrefs') {
+                if (window.applyPlayerPrefs) window.applyPlayerPrefs(data.value);
               } else if (data.type === 'playVideo') {
                 if (window.playVideo) window.playVideo();
               }
@@ -3043,10 +3460,10 @@ function VideoPlayerWrapper({ videoUrl, onMessage, webViewRef, clarityMode, star
   }, [isFullscreen]);
 
   useEffect(() => {
-    if (webViewRef.current && playerPrefs?.buttonSize) {
-      webViewRef.current.injectJavaScript(`if(window.setButtonSize) { window.setButtonSize('${playerPrefs.buttonSize}'); } true;`);
+    if (webViewRef.current && playerPrefs) {
+      webViewRef.current.injectJavaScript(`if(window.applyPlayerPrefs) { window.applyPlayerPrefs(${JSON.stringify(playerPrefs)}); } true;`);
     }
-  }, [playerPrefs?.buttonSize]);
+  }, [playerPrefs]);
 
   useEffect(() => {
     if (webViewRef.current && typeof playerPrefs?.autoSkipIntro !== 'undefined') {
@@ -3065,6 +3482,8 @@ function VideoPlayerWrapper({ videoUrl, onMessage, webViewRef, clarityMode, star
       ref={webViewRef}
       source={{ html: initialHtml, baseUrl: refererUrl }}
       originWhitelist={['*']}
+      sharedCookiesEnabled={true}
+      thirdPartyCookiesEnabled={true}
       javaScriptEnabled={true}
       domStorageEnabled={true}
       cacheEnabled={true}
@@ -3180,15 +3599,14 @@ const styles = StyleSheet.create({
     height: SCREEN_WIDTH * 9 / 16,
     backgroundColor: '#000',
     position: 'relative',
-    borderBottomLeftRadius: BORDER_RADIUS.md,
-    borderBottomRightRadius: BORDER_RADIUS.md,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.border,
     overflow: 'hidden',
   },
   videoPlayerBoxFullscreen: {
     width: '100%',
     height: '100%',
-    borderBottomLeftRadius: 0,
-    borderBottomRightRadius: 0,
+    borderBottomWidth: 0,
     borderRadius: 0,
   },
   videoPlayer: {
@@ -3197,187 +3615,269 @@ const styles = StyleSheet.create({
   },
   videoBackButton: {
     position: 'absolute',
-    top: 16,
-    left: 16,
+    top: 12,
+    left: 12,
     width: 36,
     height: 36,
     borderRadius: 18,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    backgroundColor: 'rgba(10, 10, 12, 0.62)',
     justifyContent: 'center',
     alignItems: 'center',
     zIndex: 10,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
+    borderColor: 'rgba(255, 255, 255, 0.14)',
   },
   detailsScrollView: {
     flex: 1,
     backgroundColor: COLORS.bgPrimary,
   },
   detailsContent: {
-    padding: SPACING.xl,
-  },
-  detailsTitle: {
-    color: '#FFF',
-    fontSize: FONT_SIZES.title,
-    fontWeight: FONT_WEIGHTS.bold,
-    marginBottom: SPACING.xs,
-    lineHeight: 28,
-  },
-  detailsSubTitle: {
-    color: COLORS.accent,
-    fontSize: FONT_SIZES.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-    marginBottom: 2,
-  },
-  detailsOriginalTitle: {
-    color: COLORS.textSecondary,
-    fontSize: FONT_SIZES.small,
-    marginTop: 2,
-    fontStyle: 'italic',
-  },
-  fixAnilistButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.15)',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: BORDER_RADIUS.sm,
-  },
-  fixAnilistText: {
-    color: '#FFF',
-    fontSize: FONT_SIZES.small - 1,
-    fontWeight: FONT_WEIGHTS.medium,
-  },
-  metaBadgesRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 8,
-    marginTop: 10,
-  },
-  metaBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: COLORS.bgSecondary,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.08)',
-  },
-  metaBadgeSuccess: {
-    borderColor: 'rgba(46, 213, 115, 0.3)',
-    backgroundColor: 'rgba(46, 213, 115, 0.08)',
-  },
-  metaBadgeText: {
-    color: COLORS.textSecondary,
-    fontSize: 11,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  metaBadgeAnilist: {
-    backgroundColor: 'rgba(0, 173, 237, 0.12)',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: 'rgba(0, 173, 237, 0.3)',
-  },
-  metaBadgeAnilistText: {
-    color: '#00ADED',
-    fontSize: 11,
-    fontWeight: FONT_WEIGHTS.bold,
-  },
-  detailsDivider: {
-    height: 1,
-    backgroundColor: COLORS.divider,
-    marginVertical: SPACING.md,
+    paddingHorizontal: SPACING.lg,
+    paddingTop: 14,
+    paddingBottom: 32,
   },
   headerInfoContainer: {
-    marginBottom: SPACING.md,
+    marginBottom: 14,
+  },
+  animeTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginBottom: 4,
+  },
+  detailsSubTitle: {
+    flex: 1,
+    color: COLORS.textSecondary,
+    fontSize: 12.5,
+    fontWeight: FONT_WEIGHTS.semibold,
+    letterSpacing: -0.1,
+  },
+  detailsTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 18,
+    fontWeight: FONT_WEIGHTS.bold,
+    lineHeight: 23,
+    letterSpacing: -0.3,
+    marginBottom: 6,
+  },
+  metaLineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  metaScoreText: {
+    color: COLORS.textPrimary,
+    fontSize: 12,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  metaDot: {
+    color: COLORS.textMuted,
+    fontSize: 12,
+  },
+  metaLineText: {
+    color: COLORS.textMuted,
+    fontSize: 12,
+    fontWeight: FONT_WEIGHTS.medium,
+  },
+  metaBadgeFansub: {
+    backgroundColor: COLORS.accentGlowSubtle,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: COLORS.borderAccent,
+  },
+  metaBadgeFansubText: {
+    color: COLORS.accentLight,
+    fontSize: 10.5,
+    fontWeight: FONT_WEIGHTS.bold,
   },
   navigationWrapper: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    gap: 12,
-    marginVertical: SPACING.sm,
+    gap: 10,
+    marginBottom: 16,
   },
-  navButton: {
+  navButtonPrev: {
     flex: 1,
     flexDirection: 'row',
-    backgroundColor: COLORS.bgSecondary,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
-    borderRadius: BORDER_RADIUS.md,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
+    alignItems: 'center',
     justifyContent: 'center',
-    alignItems: 'center',
-    gap: 8,
-  },
-  navButtonDisabled: {
-    backgroundColor: 'rgba(255, 255, 255, 0.02)',
-    borderColor: 'rgba(255, 255, 255, 0.05)',
-  },
-  navButtonText: {
-    color: '#FFF',
-    fontSize: FONT_SIZES.body - 1,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  navButtonTextDisabled: {
-    color: '#555',
-  },
-  featureGrid: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: SPACING.md,
-  },
-  featureCard: {
-    flex: 1,
+    gap: 6,
+    height: 40,
+    borderRadius: BORDER_RADIUS.pill,
     backgroundColor: COLORS.bgSecondary,
     borderWidth: 1,
     borderColor: COLORS.border,
-    borderRadius: BORDER_RADIUS.md,
-    padding: SPACING.md,
   },
-  featureCardIcon: {
-    marginBottom: 6,
+  navButtonDisabled: {
+    opacity: 0.4,
   },
-  featureCardTitle: {
-    color: '#FFF',
-    fontSize: FONT_SIZES.body - 1,
-    fontWeight: FONT_WEIGHTS.bold,
-    marginBottom: 4,
-  },
-  featureCardText: {
-    color: COLORS.textSecondary,
-    fontSize: 11,
-    lineHeight: 15,
-  },
-  infoInfoBox: {
-    backgroundColor: 'rgba(255, 107, 0, 0.05)',
-    borderRadius: BORDER_RADIUS.md,
-    padding: SPACING.md,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 107, 0, 0.15)',
-  },
-  infoTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  infoTitleText: {
-    color: '#FFF',
-    fontSize: FONT_SIZES.body - 1,
+  navButtonPrevText: {
+    color: COLORS.textPrimary,
+    fontSize: 13,
     fontWeight: FONT_WEIGHTS.semibold,
   },
-  infoBodyText: {
-    color: COLORS.textSecondary,
-    fontSize: 12,
-    lineHeight: 17,
+  navButtonTextDisabled: {
+    color: COLORS.textMuted,
   },
+  navButtonNext: {
+    flex: 1.4,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 40,
+    borderRadius: BORDER_RADIUS.pill,
+    backgroundColor: COLORS.textPrimary,
+  },
+  navButtonNextDisabled: {
+    opacity: 0.5,
+  },
+  navButtonNextText: {
+    color: COLORS.bgPrimary,
+    fontSize: 13.5,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  // ── Season Dropdown & Bottom Sheet ──────────────
+  seasonDropdownBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: COLORS.bgSecondary,
+    borderRadius: BORDER_RADIUS.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    marginBottom: 18,
+    gap: 10,
+  },
+  seasonDropdownTag: {
+    backgroundColor: COLORS.textPrimary,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  seasonDropdownTagText: {
+    color: COLORS.bgPrimary,
+    fontSize: 11,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  seasonDropdownTitle: {
+    flex: 1,
+    color: COLORS.textPrimary,
+    fontSize: 13.5,
+    fontWeight: FONT_WEIGHTS.semibold,
+  },
+  seasonDropdownRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  seasonDropdownCount: {
+    color: COLORS.textMuted,
+    fontSize: 12,
+    fontWeight: FONT_WEIGHTS.semibold,
+  },
+  seasonModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+    justifyContent: 'flex-end',
+  },
+  seasonSheet: {
+    backgroundColor: COLORS.bgSecondary,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    borderTopWidth: 1,
+    borderColor: COLORS.border,
+    paddingTop: 10,
+    paddingBottom: 28,
+    maxHeight: '72%',
+  },
+  sheetHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    alignSelf: 'center',
+    marginBottom: 14,
+  },
+  seasonSheetHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: SPACING.xl,
+    marginBottom: 12,
+  },
+  seasonSheetTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 17,
+    fontWeight: FONT_WEIGHTS.bold,
+    letterSpacing: -0.3,
+  },
+  seasonSheetCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  seasonSheetList: {
+    paddingHorizontal: SPACING.lg,
+    paddingBottom: 12,
+    gap: 8,
+  },
+  seasonSheetRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 9,
+    borderRadius: BORDER_RADIUS.md,
+    backgroundColor: 'rgba(255, 255, 255, 0.02)',
+    borderWidth: 1,
+    borderColor: 'transparent',
+    gap: 12,
+  },
+  seasonSheetRowActive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.07)',
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+  },
+  seasonSheetThumb: {
+    width: 42,
+    height: 58,
+    borderRadius: 7,
+    backgroundColor: COLORS.bgCard,
+  },
+  seasonSheetThumbPlaceholder: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.bgElevated,
+  },
+  seasonSheetThumbNum: {
+    color: COLORS.textSecondary,
+    fontSize: 15,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  seasonSheetInfo: {
+    flex: 1,
+  },
+  seasonSheetName: {
+    color: COLORS.textSecondary,
+    fontSize: 14,
+    fontWeight: FONT_WEIGHTS.semibold,
+    lineHeight: 19,
+  },
+  seasonSheetNameActive: {
+    color: COLORS.textPrimary,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  seasonSheetMeta: {
+    color: COLORS.textMuted,
+    fontSize: 12,
+    marginTop: 3,
+  },
+  // ── Settings Bottom Sheet ───────────────────────
   sheetContainer: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 9999,
@@ -3385,152 +3885,181 @@ const styles = StyleSheet.create({
   },
   sheetBackdrop: {
     ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
   },
   bottomSheet: {
-    backgroundColor: '#121212',
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    padding: SPACING.xl,
+    backgroundColor: COLORS.bgSecondary,
+    borderTopLeftRadius: 22,
+    borderTopRightRadius: 22,
+    paddingHorizontal: SPACING.xl,
+    paddingTop: 10,
+    paddingBottom: 34,
     borderTopWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.1)',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: -10 },
-    shadowOpacity: 0.5,
-    shadowRadius: 10,
-    elevation: 20,
-    paddingBottom: 40,
+    borderColor: COLORS.border,
     maxHeight: '80%',
   },
   bottomSheetLandscape: {
     maxHeight: '90%',
     paddingBottom: 16,
-    borderTopLeftRadius: 14,
-    borderTopRightRadius: 14,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
   },
   sheetHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: SPACING.md,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.1)',
+    marginBottom: SPACING.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.divider,
     paddingBottom: SPACING.sm,
   },
   sheetSubHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: SPACING.md,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.1)',
+    marginBottom: SPACING.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.divider,
     paddingBottom: SPACING.sm,
   },
   sheetHeaderText: {
-    color: '#FFF',
-    fontSize: FONT_SIZES.subtitle,
+    color: COLORS.textPrimary,
+    fontSize: 16,
     fontWeight: FONT_WEIGHTS.bold,
+    letterSpacing: -0.2,
   },
   sheetItem: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: SPACING.md,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.05)',
+    paddingVertical: 13,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.divider,
   },
   sheetItemText: {
-    color: '#FFF',
-    fontSize: FONT_SIZES.body,
+    color: COLORS.textPrimary,
+    fontSize: 14,
+    fontWeight: FONT_WEIGHTS.medium,
   },
   sheetItemValue: {
     color: COLORS.textSecondary,
-    fontSize: FONT_SIZES.body - 1,
+    fontSize: 13,
   },
   sheetOption: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: SPACING.md,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.05)',
-    paddingHorizontal: SPACING.sm,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    marginBottom: 4,
   },
   sheetOptionActive: {
     backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderRadius: 8,
   },
   sheetOptionText: {
-    color: '#FFF',
-    fontSize: FONT_SIZES.body,
-  },
-  seasonsGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: SPACING.sm,
-    marginBottom: SPACING.xl,
-  },
-  seasonButton: {
-    paddingHorizontal: SPACING.lg,
-    paddingVertical: SPACING.sm,
-    borderRadius: BORDER_RADIUS.md,
-    backgroundColor: COLORS.bgSecondary,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  seasonButtonActive: {
-    backgroundColor: COLORS.accentGlowSubtle,
-    borderColor: COLORS.borderAccent,
-  },
-  seasonButtonText: {
-    color: COLORS.textSecondary,
-    fontSize: FONT_SIZES.body,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  seasonButtonTextActive: {
-    color: COLORS.accent,
-  },
-  sectionTitle: {
-    color: '#FFF',
-    fontSize: FONT_SIZES.subtitle,
-    fontWeight: FONT_WEIGHTS.bold,
-    marginBottom: SPACING.md,
-    marginTop: SPACING.lg,
-  },
-  episodesListContainer: {
-    paddingRight: SPACING.xl,
-    gap: SPACING.sm,
-  },
-  episodeCard: {
-    width: 160,
-    height: 100,
-    borderRadius: BORDER_RADIUS.md,
-    overflow: 'hidden',
-    borderWidth: 2,
-    borderColor: 'transparent',
-    backgroundColor: COLORS.bgSecondary,
-  },
-  episodeCardActive: {
-    borderColor: COLORS.accent,
-  },
-  episodeImage: {
-    ...StyleSheet.absoluteFillObject,
-    width: '100%',
-    height: '100%',
-    opacity: 0.6,
-  },
-  episodeOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    padding: SPACING.sm,
-    justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0,0,0,0.3)',
-  },
-  episodeCardTitle: {
-    color: '#FFF',
-    fontSize: FONT_SIZES.small,
+    color: COLORS.textPrimary,
+    fontSize: 14,
     fontWeight: FONT_WEIGHTS.medium,
   },
-  episodeCardTitleActive: {
-    color: COLORS.accent,
+  // ── Flat Vertical Episodes List ─────────────────
+  episodesSection: {
+    marginTop: 2,
+  },
+  episodesHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  sectionTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 16,
     fontWeight: FONT_WEIGHTS.bold,
+    letterSpacing: -0.2,
+  },
+  episodesCountText: {
+    color: COLORS.textMuted,
+    fontSize: 12.5,
+    fontWeight: FONT_WEIGHTS.semibold,
+  },
+  episodeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 9,
+    paddingHorizontal: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: COLORS.divider,
+    borderRadius: 10,
+    gap: 12,
+  },
+  episodeRowActive: {
+    backgroundColor: 'rgba(244, 63, 94, 0.09)',
+    borderBottomColor: 'transparent',
+    marginVertical: 2,
+  },
+  episodeThumbWrap: {
+    width: 108,
+    height: 62,
+    borderRadius: 8,
+    overflow: 'hidden',
+    backgroundColor: COLORS.bgCard,
+    position: 'relative',
+  },
+  episodeThumbImg: {
+    width: '100%',
+    height: '100%',
+  },
+  episodeThumbPlaceholder: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.bgElevated,
+  },
+  episodeThumbFallbackNum: {
+    color: COLORS.textSecondary,
+    fontSize: 15,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  episodeNumPill: {
+    position: 'absolute',
+    bottom: 4,
+    left: 5,
+    backgroundColor: 'rgba(10, 10, 12, 0.78)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  episodeNumPillActive: {
+    backgroundColor: COLORS.accent,
+  },
+  episodeNumPillText: {
+    color: COLORS.textPrimary,
+    fontSize: 10,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  episodeNumPillTextActive: {
+    color: '#FFF',
+  },
+  episodeRowInfo: {
+    flex: 1,
+  },
+  episodeRowTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 13.5,
+    fontWeight: FONT_WEIGHTS.semibold,
+    lineHeight: 18,
+  },
+  episodeRowTitleActive: {
+    color: COLORS.textPrimary,
+    fontWeight: FONT_WEIGHTS.bold,
+  },
+  episodeRowSub: {
+    color: COLORS.textMuted,
+    fontSize: 11.5,
+    marginTop: 3,
+  },
+  episodeRowSubActive: {
+    color: COLORS.accentLight,
+    fontWeight: FONT_WEIGHTS.semibold,
   },
   inlineLoadingOverlay: {
     ...StyleSheet.absoluteFillObject,

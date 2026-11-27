@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -16,10 +16,14 @@ import { Image } from 'expo-image';
 import { COLORS, SPACING, FONT_SIZES, FONT_WEIGHTS, BORDER_RADIUS } from '../constants/theme';
 import { searchAnimes as searchAniList } from '../services/anilistService';
 import { detectSeasonNumber, detectPartNumber } from '../services/lightweightResolver';
+import { triggerTestNotificationAsync } from '../services/pushNotifications';
+import { useAlert } from '../context/AlertContext';
+
+const TEST_NOTIFICATION_COMMANDS = new Set(['test-notifaction', 'test-notification']);
 
 // ── Format badge colors ────────────────────────────────────────
 const FORMAT_COLORS = {
-  TV: { bg: 'rgba(255, 107, 0, 0.15)', border: 'rgba(255, 107, 0, 0.3)', text: COLORS.accent },
+  TV: { bg: 'rgba(244, 63, 94, 0.15)', border: 'rgba(244, 63, 94, 0.3)', text: COLORS.accent },
   MOVIE: { bg: 'rgba(147, 51, 234, 0.15)', border: 'rgba(147, 51, 234, 0.3)', text: '#9333EA' },
   Movie: { bg: 'rgba(147, 51, 234, 0.15)', border: 'rgba(147, 51, 234, 0.3)', text: '#9333EA' },
   OVA: { bg: 'rgba(59, 130, 246, 0.15)', border: 'rgba(59, 130, 246, 0.3)', text: '#3B82F6' },
@@ -33,9 +37,32 @@ function getFormatStyle(type) {
 }
 
 export default function SearchScreen({ route, navigation }) {
+  const { showAlert } = useAlert();
   const [query, setQuery] = useState(route?.params?.initialQuery || '');
   const [results, setResults] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
+  const testNotifRunningRef = useRef(false);
+
+  const runTestNotification = useCallback(async () => {
+    if (testNotifRunningRef.current) return;
+    testNotifRunningRef.current = true;
+    setIsSearching(false);
+    setResults([]);
+    setQuery('');
+    try {
+      const res = await triggerTestNotificationAsync(
+        'Clofthel',
+        'Test bildirimi başarıyla ulaştı.'
+      );
+      if (!res?.success && res?.reason === 'permission_denied') {
+        showAlert('Bildirim İzni Gerekli', 'Bildirim alabilmek için uygulama ayarlarından bildirim iznini açın.');
+      }
+    } finally {
+      setTimeout(() => {
+        testNotifRunningRef.current = false;
+      }, 1500);
+    }
+  }, [showAlert]);
 
   useEffect(() => {
     if (route?.params?.initialQuery) {
@@ -52,8 +79,14 @@ export default function SearchScreen({ route, navigation }) {
       return;
     }
 
-    if (trimmed.toLowerCase() === 'localapp') {
+    const lowered = trimmed.toLowerCase();
+    if (lowered === 'localapp') {
       Linking.openURL('http://192.168.1.13:23504');
+      return;
+    }
+
+    if (TEST_NOTIFICATION_COMMANDS.has(lowered)) {
+      runTestNotification();
       return;
     }
 
@@ -200,6 +233,11 @@ export default function SearchScreen({ route, navigation }) {
   const handleSearchSubmit = useCallback(async () => {
     const trimmed = query.trim();
     if (!trimmed || trimmed.length < 2) return;
+
+    if (TEST_NOTIFICATION_COMMANDS.has(trimmed.toLowerCase())) {
+      runTestNotification();
+      return;
+    }
 
     if (results && results.length > 0) {
       navigation.navigate('AnimeDetail', { anime: results[0] });

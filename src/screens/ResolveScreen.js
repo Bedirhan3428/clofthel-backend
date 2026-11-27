@@ -16,7 +16,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { COLORS, SPACING, FONT_SIZES, FONT_WEIGHTS, BORDER_RADIUS, SHADOWS } from '../constants/theme';
 import { resolveEpisodeStream, searchTranimeizleMatch, fetchEpisodesForAnime } from '../services/lightweightResolver';
-import { cacheEpisodeVideoUrl } from '../services/api';
+import { cacheEpisodeVideoUrl, fetchEpisodeStreamFromDb, saveEpisodeStreamToDb } from '../services/api';
+import { getPlayerPreferences, DEFAULT_PREFERENCES } from '../utils/preferences';
 import TouchInjector from '../modules/TouchInjector';
 import { API_BASE_URL } from '../constants/config';
 import { scraperInjectedJs } from '../modules/ScraperScript';
@@ -43,6 +44,10 @@ export default function ResolveScreen({ route, navigation }) {
     fansubs, 
     startAt,
     episodeUrl: passedEpisodeUrl,
+    cachedStreamUrl: passedCachedStreamUrl = null,
+    cachedFansub: passedCachedFansub = null,
+    tranimeizleSlug: passedTranimeizleSlug = null,
+    tranimeizleUrl: passedTranimeizleUrl = null,
     episodes: passedEpisodes = [],
     seasons: passedSeasons = [],
     anime: passedAnime = null
@@ -143,28 +148,97 @@ export default function ResolveScreen({ route, navigation }) {
 
     try {
       let targetEpUrl = passedEpisodeUrl;
+      const resolvedAnilistId = anilistId || passedAnime?.anilist_id || passedAnime?.id || route.params?.anilistId || null;
+      let activeTranimeizleSlug = passedTranimeizleSlug || null;
+      let activeTranimeizleUrl = passedTranimeizleUrl || null;
+
+      // 0. ÖNCE VERİTABANINA (MongoDB) SOR — DB'de kayıtlı m3u8 / stream linki varsa scrape etmeden anında oynat!
+      setResolvingState('Veritabanı kontrol ediliyor...');
+      let dbCachedUrl = passedCachedStreamUrl || null;
+      let dbCachedFansub = passedCachedFansub || null;
+
+      if (!dbCachedUrl && (resolvedAnilistId || animeId)) {
+        const dbLookup = await fetchEpisodeStreamFromDb({
+          anilistId: resolvedAnilistId,
+          animeId,
+          episodeNumber,
+        });
+        if (dbLookup?.found && dbLookup.streamUrl) {
+          dbCachedUrl = dbLookup.streamUrl;
+          dbCachedFansub = dbLookup.fansub || null;
+        }
+        if (!targetEpUrl && dbLookup?.episodeUrl) {
+          targetEpUrl = dbLookup.episodeUrl;
+        }
+        if (!activeTranimeizleSlug && dbLookup?.slug) activeTranimeizleSlug = dbLookup.slug;
+        if (!activeTranimeizleUrl && dbLookup?.overviewUrl) activeTranimeizleUrl = dbLookup.overviewUrl;
+      }
+
+      if (dbCachedUrl) {
+        if (hasNavigatedRef.current) return;
+        hasNavigatedRef.current = true;
+        setProgressPercent(100);
+        let finalDbUrl = dbCachedUrl;
+        if (finalDbUrl.startsWith('sibnet-direct:')) {
+          finalDbUrl = finalDbUrl.replace('sibnet-direct:', '');
+        } else if (finalDbUrl.startsWith('sibnet:')) {
+          const sibnetId = finalDbUrl.replace('sibnet:', '');
+          finalDbUrl = `${API_BASE_URL}/animes/sibnet-proxy?sibnetId=${sibnetId}`;
+        }
+
+        console.log(`💾 [ResolveScreen DB HIT] Anime: "${animeTitle || 'Bilinmiyor'}" | Bölüm: ${episodeNumber} | Fansub: "${dbCachedFansub || 'Bilinmiyor'}" | URL: ${finalDbUrl}`);
+
+        const finalEps = (episodesList && episodesList.length > 0) ? episodesList : (passedEpisodes && passedEpisodes.length > 0 ? passedEpisodes : (route.params?.episodes || []));
+        const finalSeasons = passedSeasons && passedSeasons.length > 0 ? passedSeasons : (route.params?.seasons || []);
+        const finalAnime = passedAnime || route.params?.anime || null;
+
+        navigation.replace('Watch', {
+          animeId,
+          episodeNumber,
+          episodeTitle,
+          animeTitle,
+          videoUrl: finalDbUrl,
+          fansub: dbCachedFansub,
+          fansubs: fansubs || [],
+          anilistId: resolvedAnilistId,
+          startAt: startAt || 0,
+          episodes: finalEps,
+          seasons: finalSeasons,
+          anime: finalAnime
+        });
+        return;
+      }
+
+      console.log(`🔍 [ResolveScreen DB MISS] Anime: "${animeTitle || 'Bilinmiyor'}" | Bölüm: ${episodeNumber} veritabanında yok, siteden çözülüyor...`);
 
       // 1. If episodeUrl was not directly passed, search and resolve it
       if (!targetEpUrl && animeTitle) {
         setResolvingState('Bölüm eşleştiriliyor...');
         const matchUrl = await searchTranimeizleMatch({
-          orijinal_ad: animeTitle,
-          title_romaji: animeTitle,
-          title_english: animeTitle
+          anilist_id: resolvedAnilistId,
+          idMal: passedAnime?.idMal || passedAnime?.mal_id || null,
+          startYear: passedAnime?.startYear || passedAnime?.seasonYear || passedAnime?.startDate?.year || null,
+          orijinal_ad: passedAnime?.orijinal_ad || animeTitle,
+          title_romaji: passedAnime?.title_romaji || animeTitle,
+          title_english: passedAnime?.title_english || animeTitle,
+          title: animeTitle,
+          format: passedAnime?.format || 'TV',
         });
         if (matchUrl) {
-          const eps = await fetchEpisodesForAnime(matchUrl);
-          if (eps && eps.length > 0) {
-            const formatted = eps.map(e => ({
+          activeTranimeizleUrl = activeTranimeizleUrl || matchUrl;
+          const eps = await fetchEpisodesForAnime(matchUrl, 0, animeTitle, passedAnime?.format || 'TV', 3000);
+          const fullPool = eps?.allEpisodes || eps || [];
+          if (fullPool.length > 0) {
+            const formatted = fullPool.map(e => ({
               episode_number: e.number,
               episode_title: e.title || `${e.number}. Bölüm`,
               url: e.url,
-              thumbnail: null,
-              release_date: null
+              thumbnail: e.thumbnail || null,
+              release_date: e.release_date || null
             }));
             setEpisodesList(formatted);
           }
-          const found = eps.find(e => e.number === parseInt(episodeNumber, 10));
+          const found = fullPool.find(e => e.number === parseInt(episodeNumber, 10));
           if (found) {
             targetEpUrl = found.url;
           }
@@ -177,14 +251,20 @@ export default function ResolveScreen({ route, navigation }) {
         return;
       }
 
-      // 2. Try instant lightweight stream extraction (direct m3u8 / Sibnet)
+      // 2. Try instant lightweight stream extraction (tranimeizle.live JSON API / direct m3u8 / Sibnet)
       setResolvingState('Akış taranıyor...');
       setProgressPercent(40);
-      const streamRes = await resolveEpisodeStream(targetEpUrl);
+      let userFansubPriority = DEFAULT_PREFERENCES.fansubPriority;
+      try {
+        const prefs = await getPlayerPreferences();
+        if (prefs?.fansubPriority?.length > 0) userFansubPriority = prefs.fansubPriority;
+      } catch (e) {}
+      const streamRes = await resolveEpisodeStream(targetEpUrl, userFansubPriority);
       if (streamRes && streamRes.streamUrl) {
         if (hasNavigatedRef.current) return;
         hasNavigatedRef.current = true;
         setProgressPercent(100);
+        const rawStreamToSave = streamRes.streamUrl;
         let finalUrl = streamRes.streamUrl;
         if (finalUrl.startsWith('sibnet-direct:')) {
           finalUrl = finalUrl.replace('sibnet-direct:', '');
@@ -193,10 +273,28 @@ export default function ResolveScreen({ route, navigation }) {
           finalUrl = `${API_BASE_URL}/animes/sibnet-proxy?sibnetId=${sibnetId}`;
         }
 
-        console.log('🚀 [ResolveScreen Direct] Video stream found! Navigating to WatchScreen:', finalUrl);
+        console.log(`🚀 [ResolveScreen Direct] Anime: "${animeTitle || 'Bilinmiyor'}" | Bölüm: ${episodeNumber} | Fansub: "${streamRes.fansub || 'Bilinmiyor'}" | Oynatıcı: ${streamRes.provider || streamRes.sourceType || 'HLS'} | URL: ${finalUrl}`);
+
+        // Çözülen m3u8/stream linkini ve fansub bilgisini arka planda MongoDB'ye kaydet
+        saveEpisodeStreamToDb({
+          anilistId: resolvedAnilistId,
+          animeId,
+          animeTitle,
+          titleRomaji: passedAnime?.title_romaji,
+          titleEnglish: passedAnime?.title_english,
+          tranimeizleSlug: activeTranimeizleSlug,
+          tranimeizleUrl: activeTranimeizleUrl,
+          episodeNumber,
+          episodeTitle,
+          episodeUrl: targetEpUrl,
+          streamUrl: rawStreamToSave,
+          m3u8Url: rawStreamToSave,
+          fansub: streamRes.fansub || null,
+          provider: streamRes.provider || 'AitrVip',
+        }).catch(() => {});
 
         const finalEps = (episodesList && episodesList.length > 0) ? episodesList : (passedEpisodes && passedEpisodes.length > 0 ? passedEpisodes : (route.params?.episodes || []));
-        const finalAnilistId = anilistId || passedAnime?.anilist_id || passedAnime?.id || route.params?.anilistId || null;
+        const finalAnilistId = resolvedAnilistId;
         const finalSeasons = passedSeasons && passedSeasons.length > 0 ? passedSeasons : (route.params?.seasons || []);
         const finalAnime = passedAnime || route.params?.anime || null;
 
@@ -209,6 +307,9 @@ export default function ResolveScreen({ route, navigation }) {
           videoUrl: finalUrl,
           fansub: streamRes.fansub || null,
           fansubs: fansubs || [],
+          videoTimings: (streamRes.introStart != null && streamRes.introEnd != null)
+            ? { introStart: streamRes.introStart, introEnd: streamRes.introEnd, outroStart: streamRes.outroStart ?? null, outroEnd: streamRes.outroEnd ?? null }
+            : null,
           anilistId: finalAnilistId,
           startAt: startAt || 0,
           episodes: finalEps,
@@ -380,19 +481,27 @@ export default function ResolveScreen({ route, navigation }) {
                   finalUrl = `${API_BASE_URL}/animes/sibnet-proxy?sibnetId=${sibnetId}`;
                 }
 
-                // Background async cache (non-blocking)
-                if (animeId && typeof cacheEpisodeVideoUrl === 'function') {
-                  try {
-                    cacheEpisodeVideoUrl(animeId, episodeNumber, finalUrl, detectedFansub).catch((err) => {
-                      console.warn('[ResolveScreen] Background cache error:', err?.message);
-                    });
-                  } catch (cacheErr) {
-                    console.warn('[ResolveScreen] Cache call error:', cacheErr?.message);
-                  }
-                }
+                // Background async cache (non-blocking) to MongoDB via cache-sync
+                const rawResolvedUrl = data?.videoUrl || finalUrl;
+                const finalAnilistId = anilistId || passedAnime?.anilist_id || passedAnime?.id || route.params?.anilistId || null;
+                saveEpisodeStreamToDb({
+                  anilistId: finalAnilistId,
+                  animeId,
+                  animeTitle,
+                  titleRomaji: passedAnime?.title_romaji,
+                  titleEnglish: passedAnime?.title_english,
+                  tranimeizleSlug: passedTranimeizleSlug,
+                  tranimeizleUrl: passedTranimeizleUrl,
+                  episodeNumber,
+                  episodeTitle,
+                  episodeUrl,
+                  streamUrl: rawResolvedUrl,
+                  m3u8Url: rawResolvedUrl,
+                  fansub: detectedFansub,
+                  provider: data?.sourceType || 'AitrVip',
+                }).catch(() => {});
 
                 const finalEps = (episodesList && episodesList.length > 0) ? episodesList : (passedEpisodes && passedEpisodes.length > 0 ? passedEpisodes : (route.params?.episodes || []));
-                const finalAnilistId = anilistId || passedAnime?.anilist_id || passedAnime?.id || route.params?.anilistId || null;
                 const finalSeasons = passedSeasons && passedSeasons.length > 0 ? passedSeasons : (route.params?.seasons || []);
                 const finalAnime = passedAnime || route.params?.anime || null;
 
