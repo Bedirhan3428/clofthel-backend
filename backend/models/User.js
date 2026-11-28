@@ -122,6 +122,20 @@ const UserSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.Mixed,
     default: null
   },
+  aiUsage: {
+    monthKey: {
+      type: String,
+      default: null
+    },
+    tokensUsed: {
+      type: Number,
+      default: 0
+    },
+    monthlyTokenLimit: {
+      type: Number,
+      default: null
+    }
+  },
   customLists: [{
     name: {
       type: String,

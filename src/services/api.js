@@ -319,20 +319,48 @@ export async function fetchAniListSingle(anilistId, searchTitle = null) {
 
 // ── AI API ───────────────────────────────────────────────────
 
-export const getAiRecommendations = async (prompt) => {
+export const getAiQuotaApi = async () => {
   try {
-    const response = await apiFetch(`${API_BASE_URL}/ai/recommend`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt })
+    const token = await AsyncStorage.getItem('userToken');
+    if (!token) return null;
+
+    const response = await apiFetch(`${API_BASE_URL}/ai/quota`, {
+      headers: {
+        'Authorization': `Bearer ${token}`
+      }
     });
-    
     const data = await response.json();
-    return data;
+    return data?.success ? data.quota : null;
   } catch (error) {
-    console.error('getAiRecommendations error:', error);
-    return { success: false, error: 'Ağ bağlantısı koptu veya sunucuya erişilemiyor.' };
+    console.warn('getAiQuotaApi error:', error.message);
+    return null;
   }
+};
+
+export const sendAiChatMessage = async (messages) => {
+  try {
+    const token = await AsyncStorage.getItem('userToken');
+    if (!token) {
+      return { success: false, error: 'AI sohbetini kullanmak için giriş yapmalısın.' };
+    }
+
+    const response = await apiFetch(`${API_BASE_URL}/ai/chat`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify({ messages })
+    });
+    return await response.json();
+  } catch (error) {
+    console.error('sendAiChatMessage error:', error);
+    return { success: false, error: 'Sunucuya ulaşılamadı.' };
+  }
+};
+
+export const getAiRecommendations = async (prompt) => {
+  return sendAiChatMessage([{ role: 'user', content: prompt }]);
 };
 
 // ── Profile API ────────────────────────────────────────────────
