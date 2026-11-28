@@ -412,6 +412,7 @@ export default function AnimeDetailScreen({ route, navigation }) {
   const titleRomajiForJs = currentSeasonForJs?.title_romaji || currentSeasonForJs?.node?.title_romaji || currentAnimeDataForJs?.title_romaji || currentAnimeDataForJs?.titleRomaji || '';
   const titleEnglishForJs = currentSeasonForJs?.title_english || currentSeasonForJs?.node?.title_english || currentAnimeDataForJs?.title_english || currentAnimeDataForJs?.titleEnglish || '';
   const synonymsForJs = [
+    ...(currentSeasonForJs?.synonyms || []),
     ...(currentSeasonForJs?.node?.synonyms || []),
     ...(currentAnimeDataForJs?.synonyms || [])
   ];
@@ -861,6 +862,7 @@ export default function AnimeDetailScreen({ route, navigation }) {
           parent_title: currentAnimeData?.title_romaji || currentAnimeData?.title || '',
           orijinal_ad: currentSeason?.node?.orijinal_ad || currentAnimeData?.orijinal_ad || '',
           synonyms: [
+            ...(currentSeason?.synonyms || []),
             ...(currentSeason?.node?.synonyms || []),
             ...(currentAnimeData?.synonyms || [])
           ],

@@ -2374,6 +2374,13 @@ router.post('/cache-sync', async (req, res) => {
     };
 
     if (anime) {
+      // If the resolved tranimeizle_slug changed (e.g. fixing a mis-matched cache entry), clear stale episodes first
+      if (tranimeizle_slug && anime.tranimeizle_slug && anime.tranimeizle_slug !== tranimeizle_slug) {
+        anime.episodes = {};
+        anime.episodes_cache = {};
+        anime.total_episodes = 0;
+      }
+
       if (Array.isArray(episodes) && episodes.length > 0) {
         mergeEpisodesIntoDoc(anime, episodes);
       }

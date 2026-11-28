@@ -388,7 +388,9 @@ export async function fetchAnimeDetails(anilistId) {
             relationType
             node {
               id
+              idMal
               title { romaji english native }
+              synonyms
               format
               season
               seasonYear
@@ -635,6 +637,7 @@ export async function fetchFullSeasonChain(initialMedia) {
       title: anilistSeasonName || item.title || item.orijinal_ad,
       title_romaji: item.title_romaji || item.title || '',
       title_english: item.title_english || item.title || '',
+      synonyms: item.synonyms || [],
       category: 'seasons',
       cover_image: item.coverImage || item.poster || item.cover_image,
       banner_image: item.bannerImage || item.banner || item.banner_image,

@@ -284,9 +284,18 @@ export async function fetchHtml(url, timeoutMs = 8000) {
  * Checks whether the response is a Bot Control / Challenge page or a real page
  */
 export function isBotBlocked(html, size = 0) {
-  if (!html || html.length < 300) return true;
+  if (!html) return true;
+  const trimmed = String(html).trim();
+  if (!trimmed) return true;
 
-  const lower = html.toLowerCase();
+  // Valid JSON API payloads (e.g., empty Algolia catalog responses < 300 bytes) are NEVER HTML bot challenges
+  if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
+    return false;
+  }
+
+  if (trimmed.length < 300) return true;
+
+  const lower = trimmed.toLowerCase();
   if (
     lower.includes('<title>bot kontrol') ||
     lower.includes('<title>bağlantı doğrulaması') ||
@@ -381,16 +390,31 @@ export function buildPinpointSearchQueries(animeInput, targetSeason = 1) {
     }
   }
 
-  // 3. Synonyms fallback (up to 3)
+  // 3. ALL Latin/ASCII synonyms (filter non-Latin scripts BEFORE slicing so CJK/Cyrillic/Arabic synonyms never crowd out short names like "Hyakkano", "KonoSuba", "Roshidere", "DanMachi")
   if (Array.isArray(animeInfo.synonyms)) {
-    animeInfo.synonyms.slice(0, 3).forEach(s => {
-      if (s && !/[\u3000-\u9fff\uac00-\ud7af]/.test(s)) {
-        pushQuery(s);
-      }
+    const isLatinReadable = (s) => {
+      const str = String(s || '').trim();
+      if (str.length < 2 || str.length > 90) return false;
+      // Exclude CJK, Hangul, Cyrillic, Arabic, Thai, Hebrew
+      if (/[\u0400-\u04ff\u0590-\u06ff\u0e00-\u0e7f\u3000-\u9fff\uac00-\ud7af]/.test(str)) return false;
+      return /[a-zA-Z]{2,}/.test(normalizeTurkish(str));
+    };
+
+    const latinSynonyms = animeInfo.synonyms
+      .filter(isLatinReadable)
+      .map(s => String(s).replace(/\s+/g, ' ').trim())
+      .sort((a, b) => a.length - b.length); // Try concise iconic aliases first
+
+    latinSynonyms.slice(0, 10).forEach(s => {
+      pushQuery(s);
+      const cleanSyn = getCleanSearchQuery(s);
+      if (cleanSyn && cleanSyn.length >= 3) pushQuery(cleanSyn);
+      const franSyn = getFranchiseBaseTitle(s);
+      if (franSyn && franSyn.length >= 3) pushQuery(franSyn);
     });
   }
 
-  return queries;
+  return queries.slice(0, 18);
 }
 
 /**
@@ -421,6 +445,10 @@ export async function searchTranimeizleMatch(animeInfo) {
     const best = await matchAndVerifyCandidate(Array.from(aggregatedByUrl.values()), targetSeason, animeInfo);
     if (best && best.url) return best.url;
   }
+
+  // Direct slug probe fallback for titles unindexed in Algolia
+  const probed = await probeDirectSlugsApi(animeInfo, targetSeason);
+  if (probed && probed.url) return probed.url;
 
   // Legacy HTML fallback
   for (const query of queriesToTry.slice(0, 2)) {
@@ -1138,6 +1166,11 @@ export function scoreCandidateAgainstAniList(candidate, animeInput, targetSeason
     }
   }
 
+  // STRICT GUARD: Never match an unrelated anime solely on matching year or season number!
+  if (exactPinpointBonus === 0 && bestTitleScore < 450) {
+    return -999999;
+  }
+
   return exactPinpointBonus + yearScore + seasonScore + bestTitleScore;
 }
 
@@ -1246,10 +1279,10 @@ export async function matchAndVerifyCandidate(candidates, seasonNumber = 1, anim
       }
     }
 
-    // Only fall back to a non-contradicted strict match (never pick an anime whose AniList ID explicitly belongs to a different season/anime!)
+    // Only fall back to a non-contradicted strong title match (never pick an unrelated anime or wrong season!)
     const fallbackUncontradicted = validScored.find(s => {
       const slug = s.cand.slug || extractSlugFromUrl(s.cand.url);
-      return !contradictedSlugs.has(slug);
+      return !contradictedSlugs.has(slug) && (s.exactTitleMatch || s.strictScore >= 1500);
     });
     if (fallbackUncontradicted) {
       return {
@@ -2179,10 +2212,153 @@ export async function fetchNextEpisodesBatch({
 }
 
 /**
+ * Direct Slug Prober for anime missing from tranimeizle.live's Algolia search index
+ * (e.g. "Hyakkano" / "The 100 Girlfriends" where /api/search/catalog returns 0 hits
+ *  but /api/anime/hyakkano-izle and /api/anime/hyakkano-2-sezon-izle are live).
+ * Derives candidate slugs from AniList synonyms & titles, probes GET /api/anime/{slug}
+ * in parallel, and strictly verifies against AniList/MAL IDs (or pinpoint title match).
+ */
+export async function probeDirectSlugsApi(animeInfo = {}, targetSeason = 1) {
+  const season = parseInt(targetSeason, 10) || 1;
+  const targetAnilistId = parseInt(animeInfo.anilist_id || animeInfo.id, 10) || 0;
+  const targetMalId = parseInt(animeInfo.idMal || animeInfo.mal_id, 10) || 0;
+
+  const toSlug = (raw) => {
+    const norm = normalizeTurkish(String(raw || ''))
+      .toLowerCase()
+      .replace(/['’`]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    return norm;
+  };
+
+  const stripSeasonFromSlug = (slug) => {
+    return slug
+      .replace(/-(?:season|sezon)-\d+$/i, '')
+      .replace(/-\d+(?:st|nd|rd|th)?-(?:season|sezon)$/i, '')
+      .replace(/-(?:the-)?final-(?:season|sezon)$/i, '')
+      .replace(/-(?:part|cour|kisim)-\d+$/i, '')
+      .replace(/-\d+$/i, '')
+      .replace(/-+$/g, '');
+  };
+
+  const candidateSlugs = [];
+  const seen = new Set();
+  const pushSlug = (s) => {
+    const clean = String(s || '').replace(/-+/g, '-').replace(/^-+|-+$/g, '');
+    if (!clean || clean.length < 4 || clean.length > 90) return;
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      candidateSlugs.push(clean);
+    }
+  };
+
+  // Collect source names: prioritize short Latin synonyms first (e.g., "Hyakkano", "100 Kanojo", "Roshidere", "Oregairu")
+  const rawSynonyms = Array.isArray(animeInfo.synonyms) ? animeInfo.synonyms : [];
+  const latinSynonyms = rawSynonyms
+    .map(s => String(s || '').trim())
+    .filter(s => s.length >= 3 && s.length <= 70 && !/[\u0400-\u04ff\u0590-\u06ff\u0e00-\u0e7f\u3000-\u9fff\uac00-\ud7af]/.test(s) && /[a-zA-Z]{2,}/.test(normalizeTurkish(s)))
+    .sort((a, b) => a.length - b.length);
+
+  const rawSources = [
+    ...latinSynonyms,
+    animeInfo.title_romaji,
+    animeInfo.title_english,
+    animeInfo.title,
+    animeInfo.franchise_title,
+  ].filter(Boolean);
+
+  for (const src of rawSources) {
+    const fullSlug = toSlug(src);
+    if (!fullSlug || fullSlug.length < 3) continue;
+    const baseSlug = stripSeasonFromSlug(fullSlug) || fullSlug;
+
+    if (season > 1) {
+      pushSlug(`${baseSlug}-${season}-sezon-izle`);
+      pushSlug(`${baseSlug}-sezon-${season}-izle`);
+      pushSlug(`${baseSlug}-${season}-izle`);
+      if (fullSlug !== baseSlug) {
+        pushSlug(`${fullSlug}-izle`);
+      }
+    } else {
+      pushSlug(`${fullSlug}-izle`);
+      if (baseSlug !== fullSlug) {
+        pushSlug(`${baseSlug}-izle`);
+      }
+    }
+    if (candidateSlugs.length >= 18) break;
+  }
+
+  const toProbe = candidateSlugs.slice(0, 18);
+  if (toProbe.length === 0) return null;
+
+  let fallbackMatch = null;
+  for (let start = 0; start < toProbe.length; start += 6) {
+    const batch = toProbe.slice(start, start + 6);
+    const results = await Promise.all(
+      batch.map(async (slug) => {
+        const detail = await fetchAnimeDetailApi(slug, 5000);
+        return detail ? { slug: detail.slug || slug, detail } : null;
+      })
+    );
+
+    for (const item of results) {
+      if (!item || !item.detail) continue;
+      const { slug, detail } = item;
+      const ids = extractExternalIds(detail);
+
+      // 1. Pinpoint AniList or MAL ID match — stop immediately!
+      if ((targetAnilistId > 0 && ids.anilistId === targetAnilistId) ||
+          (targetMalId > 0 && ids.malId === targetMalId)) {
+        return {
+          url: `${BASE_URL}/anime/${slug}`,
+          slug,
+          detail,
+          verifiedById: true,
+          exactTitleMatch: true,
+        };
+      }
+
+      // Reject explicit ID contradiction
+      if ((targetAnilistId > 0 && ids.anilistId && ids.anilistId !== targetAnilistId) ||
+          (targetMalId > 0 && ids.malId && ids.malId !== targetMalId)) {
+        continue;
+      }
+
+      // 2. Fallback: uncontradicted pinpoint title + season match
+      if (!fallbackMatch) {
+        const cand = {
+          url: `${BASE_URL}/anime/${slug}`,
+          slug,
+          title: detail.title || detail.titles?.primary || '',
+          title_romaji: detail.titles?.romaji || '',
+          title_english: detail.titles?.english || '',
+          format: detail.type || '',
+        };
+        const exactTitle = hasPinpointTitleMatch(cand, animeInfo);
+        const score = scoreCandidateAgainstAniList(cand, animeInfo, season);
+        if (exactTitle || score >= 1500) {
+          fallbackMatch = {
+            url: cand.url,
+            slug,
+            detail,
+            verifiedById: false,
+            exactTitleMatch: exactTitle,
+          };
+        }
+      }
+    }
+  }
+
+  return fallbackMatch;
+}
+
+/**
  * Pinpoint AniList -> tranimeizle.live Search & Episode Extraction Pipeline:
  * 1. Searches POST /api/search/catalog with exact AniList Romaji/English titles first
  * 2. Scores candidates and verifies against exact AniList/MAL ID via GET /api/anime/{slug}
- * 3. Fetches exact episode slugs via GET /api/anime/{slug}/episodes?limit=3000
+ * 3. Falls back to direct slug probing (/api/anime/{slug}) for titles unindexed in Algolia
+ * 4. Fetches exact episode slugs via GET /api/anime/{slug}/episodes?limit=3000
  */
 export async function searchAndExtractEpisodes(animeInput, seasonNum = 1, targetTotalInput = 0, targetFormatInput = '') {
   const targetSeason = parseInt(seasonNum, 10) || 1;
@@ -2267,6 +2443,34 @@ export async function searchAndExtractEpisodes(animeInput, seasonNum = 1, target
           fromApi: Boolean(episodes.fromApi),
         };
       }
+    }
+  }
+
+  // Fallback: Direct slug probe via /api/anime/{slug} for anime missing from Algolia search index (e.g. Hyakkano)
+  if (!isBlocked) {
+    try {
+      const probed = await probeDirectSlugsApi(animeInfo, targetSeason);
+      if (probed && probed.url) {
+        const episodes = await fetchEpisodesForAnime(probed.url, targetTotal, primaryTitle, targetFormat, 50);
+        if (episodes && episodes.length > 0) {
+          return {
+            success: true,
+            targetUrl: probed.url,
+            slug: probed.slug,
+            verifiedById: Boolean(probed.verifiedById),
+            episodes,
+            allEpisodes: episodes.allEpisodes || episodes,
+            candidates: Array.from(aggregatedByUrl.values()),
+            bestSearchQuery: probed.slug,
+            searchUrl: probed.url,
+            total: episodes.totalCount || episodes.length,
+            fromApi: Boolean(episodes.fromApi),
+            fromDirectProbe: true,
+          };
+        }
+      }
+    } catch (err) {
+      console.warn('[Resolver] probeDirectSlugsApi error:', err.message);
     }
   }
 
