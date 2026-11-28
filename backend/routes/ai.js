@@ -8,6 +8,36 @@ const router = express.Router();
 const DEFAULT_MONTHLY_TOKEN_LIMIT = Number(process.env.AI_MONTHLY_TOKEN_LIMIT) || 50000; // 50k tokens = 100 kredi/ay
 const TOKENS_PER_CREDIT = Number(process.env.AI_TOKENS_PER_CREDIT) || 500;
 
+let cachedWorkingGroqModel = null;
+
+async function discoverActiveGroqChatModels(groq) {
+  try {
+    const list = await groq.models.list();
+    const ids = (list?.data || [])
+      .filter((m) => m && m.id && m.active !== false)
+      .map((m) => String(m.id))
+      .filter((id) => !/whisper|tts|playai|guard|distil-whisper|orpheus|embed|rerank/i.test(id));
+
+    // Prefer fast/quality conversational models first
+    ids.sort((a, b) => {
+      const score = (x) => {
+        if (/llama-3\.3-70b/i.test(x)) return 100;
+        if (/llama-4/i.test(x)) return 95;
+        if (/llama-3\.1-8b/i.test(x)) return 90;
+        if (/qwen/i.test(x)) return 85;
+        if (/gpt-oss/i.test(x)) return 80;
+        if (/llama/i.test(x)) return 75;
+        return 50;
+      };
+      return score(b) - score(a);
+    });
+    return ids;
+  } catch (err) {
+    console.warn('[AI Chat] groq.models.list() failed:', err.message);
+    return [];
+  }
+}
+
 function getCurrentMonthKey() {
   const now = new Date();
   const y = now.getUTCFullYear();
@@ -150,7 +180,7 @@ router.get('/quota', protect, async (req, res) => {
 
 async function handleAiChat(req, res) {
   try {
-    const apiKey = (process.env.GROQ_API_KEY || '').trim();
+    const apiKey = (process.env.GROQ_API_KEY || '').trim().replace(/^['"]|['"]$/g, '');
     if (!apiKey) {
       return res.status(503).json({
         success: false,
@@ -193,25 +223,52 @@ async function handleAiChat(req, res) {
     }
 
     const groq = new Groq({ apiKey });
-    const modelsToTry = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant'];
+    const envModel = (process.env.GROQ_MODEL || '').trim();
+    const initialModels = [
+      ...(cachedWorkingGroqModel ? [cachedWorkingGroqModel] : []),
+      ...(envModel ? [envModel] : []),
+      'llama-3.3-70b-versatile',
+      'llama-3.1-8b-instant',
+      'openai/gpt-oss-20b',
+      'openai/gpt-oss-120b',
+    ];
+    const tried = new Set();
     let rawReply = '';
     let usedTokens = 0;
     let lastErr = null;
 
-    for (const model of modelsToTry) {
-      try {
-        const completion = await groq.chat.completions.create({
-          messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...chatMessages],
-          model,
-          temperature: 0.72,
-          max_tokens: 600,
-        });
-        rawReply = (completion.choices?.[0]?.message?.content || '').trim();
-        usedTokens = Number(completion.usage?.total_tokens) || 0;
-        if (rawReply) break;
-      } catch (err) {
-        lastErr = err;
-        console.warn(`[AI Chat] Model ${model} failed:`, err.message);
+    const tryModelList = async (list) => {
+      for (const model of list) {
+        if (!model || tried.has(model)) continue;
+        tried.add(model);
+        try {
+          const completion = await groq.chat.completions.create({
+            messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...chatMessages],
+            model,
+            temperature: 0.72,
+            max_tokens: 600,
+          });
+          rawReply = (completion.choices?.[0]?.message?.content || '').trim();
+          usedTokens = Number(completion.usage?.total_tokens) || 0;
+          if (rawReply) {
+            cachedWorkingGroqModel = model;
+            return true;
+          }
+        } catch (err) {
+          lastErr = err;
+          console.warn(`[AI Chat] Model ${model} failed (${err.status || 'err'}):`, err.message);
+        }
+      }
+      return false;
+    };
+
+    const ok = await tryModelList(initialModels);
+    if (!ok) {
+      // Live discovery: query Groq's /openai/v1/models for currently active models on this API key
+      const discovered = await discoverActiveGroqChatModels(groq);
+      if (discovered.length > 0) {
+        console.log('[AI Chat] Discovered active Groq models:', discovered.slice(0, 5).join(', '));
+        await tryModelList(discovered.slice(0, 5));
       }
     }
 
@@ -291,10 +348,10 @@ async function handleAiChat(req, res) {
       tokensUsedThisTurn: usedTokens,
     });
   } catch (error) {
-    console.error('[AI Chat Error]', error);
+    console.error('[AI Chat Error]', error?.status || '', error?.message || error);
     res.status(500).json({
       success: false,
-      error: 'Şu an yanıt veremedim, biraz sonra tekrar dene.',
+      error: `Şu an yanıt veremedim (${error?.status || 'Hata'}). Lütfen tekrar dene.`,
     });
   }
 }
