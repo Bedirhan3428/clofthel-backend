@@ -69,10 +69,18 @@ function formatAiredAtTr(airedAt) {
 }
 
 /**
+ * Detects HTTP 5xx / Cloudflare 52x origin failures (maintenance / server down)
+ */
+export function isServerMaintenanceStatus(status) {
+  const code = Number(status) || 0;
+  return code >= 500 && code < 600;
+}
+
+/**
  * Queries tranimeizle.live Algolia-compatible catalog search JSON API
  */
 export async function searchCatalogApi(query, hitsPerPage = 36, timeoutMs = 8000) {
-  if (!query || !String(query).trim()) return { ok: false, blocked: false, hits: [] };
+  if (!query || !String(query).trim()) return { ok: false, blocked: false, maintenance: false, hits: [] };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -100,9 +108,13 @@ export async function searchCatalogApi(query, hitsPerPage = 36, timeoutMs = 8000
     });
     clearTimeout(timer);
 
+    if (isServerMaintenanceStatus(res.status)) {
+      return { ok: false, status: res.status, blocked: false, maintenance: true, hits: [] };
+    }
+
     const text = await res.text();
     if (!res.ok || isBotBlocked(text, text.length)) {
-      return { ok: false, status: res.status, blocked: res.status === 403 || isBotBlocked(text, text.length), hits: [] };
+      return { ok: false, status: res.status, blocked: res.status === 403 || isBotBlocked(text, text.length), maintenance: false, hits: [] };
     }
 
     const json = JSON.parse(text);
@@ -2384,6 +2396,18 @@ export async function searchAndExtractEpisodes(animeInput, seasonNum = 1, target
     lastSearchUrl = `${BASE_URL}/katalog?q=${encodeURIComponent(rawQuery)}`;
     try {
       const apiRes = await searchCatalogApi(rawQuery, 36);
+      if (apiRes.maintenance) {
+        return {
+          success: false,
+          blocked: false,
+          maintenance: true,
+          httpStatus: apiRes.status || 503,
+          empty: true,
+          searchUrl: catalogWebUrl,
+          bestSearchQuery: primarySearchQuery,
+          candidates: [],
+        };
+      }
       if (apiRes.blocked) {
         isBlocked = true;
         break;
@@ -2507,6 +2531,14 @@ export async function resolveEpisodeStream(episodeUrl, fansubPriority = ['TRanim
         signal: controller.signal,
       });
       clearTimeout(timer);
+
+      if (isServerMaintenanceStatus(res.status)) {
+        return {
+          streamUrl: null,
+          maintenance: true,
+          httpStatus: res.status,
+        };
+      }
 
       if (res.ok) {
         const text = await res.text();

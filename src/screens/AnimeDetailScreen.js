@@ -473,13 +473,15 @@ export default function AnimeDetailScreen({ route, navigation }) {
 
       if (error) {
         addLog(`❌ [HATA] Bölüm sayfası isteği başarısız (${duration}ms): ${error}`, 'error');
-        if (WebView) {
-          addLog(`🛡️ Doğrudan HTTP başarısız, WebView köprüsü açılıyor...`, 'warn');
-          setChallengeUrl(overviewUrl);
-          setIsChallengeModalVisible(true);
-        } else {
-          setLoadingEpisodes(false);
-        }
+        setLoadingEpisodes(false);
+        return [];
+      }
+
+      if (status >= 500 && status < 600) {
+        addLog(`🛠️ [BAKIMDA] Kaynak sunucu yanıt vermiyor (HTTP ${status})`, 'warn');
+        setSearchStatus('maintenance');
+        setLoadingEpisodes(false);
+        showAlert('Sunucu Bakımda', 'Video kaynağı şu an bakımda. Lütfen daha sonra tekrar deneyin.');
         return [];
       }
 
@@ -537,10 +539,9 @@ export default function AnimeDetailScreen({ route, navigation }) {
         };
         return formattedEps;
       } else {
-        if (WebView && (isBotBlocked(html, size) || status === 403)) {
-          addLog(`🛡️ Doğrudan HTTP engelli (403). WebView köprüsü açılıyor...`, 'warn');
-          setChallengeUrl(overviewUrl);
-          setIsChallengeModalVisible(true);
+        if (isBotBlocked(html, size) || status === 403) {
+          addLog(`🛡️ Doğrudan HTTP erişimi kısıtlandı (${status}).`, 'warn');
+          setSearchStatus('maintenance');
           return [];
         } else {
           addLog(`⚠️ [UYARI] Bu sayfadan oynatılabilir bölüm ayrıştırılamadı.`, 'warn');
@@ -549,12 +550,7 @@ export default function AnimeDetailScreen({ route, navigation }) {
       }
     } catch (err) {
       addLog(`❌ [HATA] Bölüm yüklenirken hata: ${err.message}`, 'error');
-      if (WebView) {
-        setChallengeUrl(overviewUrl);
-        setIsChallengeModalVisible(true);
-      } else {
-        setEpisodes([]);
-      }
+      setEpisodes([]);
       return [];
     } finally {
       setLoadingEpisodes(false);
@@ -1058,16 +1054,21 @@ export default function AnimeDetailScreen({ route, navigation }) {
                   })),
                 }).catch(() => {});
               }
+            } else if (pipelineRes.maintenance) {
+              addLog(`🛠️ [BAKIMDA] Kaynak sunucu yanıt vermiyor (HTTP ${pipelineRes.httpStatus || 503}).`, 'warn');
+              if (!cancelled) {
+                setSearchStatus('maintenance');
+                setEpisodes([]);
+                setLoadingEpisodes(false);
+                showAlert('Sunucu Bakımda', 'Video kaynağı şu an bakımda. Lütfen daha sonra tekrar deneyin.');
+              }
             } else if (pipelineRes.blocked) {
-              // Sadece gerçek Cloudflare / Bot engeli varsa WebView doğrulama penceresini aç
-              const bestQuery = searchPayload.title_romaji || searchPayload.title_english || pipelineRes.bestSearchQuery || getCleanSearchQuery(targetTitle);
-              const searchUrl = `${BASE_URL}/katalog?q=${encodeURIComponent(bestQuery)}`;
-              addLog(`🛡️ [BOT ENGELİ] Doğrulama için katalog açılıyor: ${searchUrl}`, 'warn');
-              setSearchStatus('blocked');
-              setSelectedCandidateUrl(searchUrl);
-              setChallengeUrl(searchUrl);
-              if (WebView && !cancelled) {
-                setIsChallengeModalVisible(true);
+              addLog(`🛡️ [ERİŞİM ENGELİ] Kaynak sunucuya erişilemedi.`, 'warn');
+              if (!cancelled) {
+                setSearchStatus('maintenance');
+                setEpisodes([]);
+                setLoadingEpisodes(false);
+                showAlert('Sunucu Bakımda', 'Video kaynağına şu an ulaşılamıyor. Lütfen daha sonra tekrar deneyin.');
               }
             } else {
               // HTTP API 200 döndü ancak bu anime/sezon sitede henüz yok — WebView modalı açma!
@@ -1697,28 +1698,6 @@ export default function AnimeDetailScreen({ route, navigation }) {
             )}
           </View>
 
-          {/* Cloudflare blocked notice if needed */}
-          {searchStatus === 'blocked' && episodes.length === 0 && !isCurrentSeasonUpcoming && (
-            <View style={styles.blockedNoticeBox}>
-              <Ionicons name="shield-outline" size={20} color="#FFB86C" />
-              <View style={{ flex: 1, marginLeft: 8 }}>
-                <Text style={styles.blockedNoticeTitle}>Cloudflare Doğrulaması</Text>
-                <Text style={styles.blockedNoticeDesc}>
-                  Bölüm listesini yükleyebilmek için lütfen doğrulamayı tamamlayın.
-                </Text>
-              </View>
-              {WebView && (
-                <TouchableOpacity
-                  style={styles.solveChallengeBtn}
-                  onPress={() => setIsChallengeModalVisible(true)}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.solveChallengeBtnText}>Doğrula</Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          )}
-
           {loadingEpisodes ? (
             <View style={styles.loadingContainer}>
               <ActivityIndicator size="large" color={COLORS.accent} />
@@ -1767,8 +1746,16 @@ export default function AnimeDetailScreen({ route, navigation }) {
             </View>
           ) : episodes.length === 0 ? (
             <View style={styles.emptyContainer}>
-              <Ionicons name="videocam-off-outline" size={40} color={COLORS.textMuted} />
-              <Text style={styles.emptyText}>Bu sezon için henüz oynatılabilir bölüm bulunamadı.</Text>
+              <Ionicons
+                name={searchStatus === 'maintenance' ? 'construct-outline' : 'videocam-off-outline'}
+                size={40}
+                color={COLORS.textMuted}
+              />
+              <Text style={styles.emptyText}>
+                {searchStatus === 'maintenance'
+                  ? 'Kaynak sunucu şu an bakımda.'
+                  : 'Bu sezon için henüz oynatılabilir bölüm bulunamadı.'}
+              </Text>
             </View>
           ) : (
             <Animated.View style={{ opacity: fadeAnim }}>
@@ -2001,10 +1988,10 @@ export default function AnimeDetailScreen({ route, navigation }) {
         </TouchableOpacity>
       </Modal>
 
-      {/* ── Cloudflare Turnstile Solver Modal ── */}
-      {WebView && (
+      {/* ── Foreground Bot Protection Modal disabled permanently ── */}
+      {false && WebView && (
         <Modal
-          visible={isChallengeModalVisible}
+          visible={false}
           transparent={false}
           animationType="slide"
           onRequestClose={() => setIsChallengeModalVisible(false)}

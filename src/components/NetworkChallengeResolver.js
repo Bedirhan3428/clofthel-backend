@@ -184,8 +184,7 @@ export default function NetworkChallengeResolver({
       }
     } catch (err) {
       console.error('[HYBRID PIPELINE] Solve request error:', err.message);
-      setStatusMessage('Manuel geçiş gereklidir.');
-      setShowWebView(true);
+      onError?.('Kaynak sunucuya şu an ulaşılamıyor. Lütfen daha sonra tekrar deneyin.');
     }
   };
 
@@ -262,6 +261,12 @@ export default function NetworkChallengeResolver({
               webViewRef.current?.injectJavaScript(getFullScript());
             }}
             onMessage={handleWebViewMessage}
+            onHttpError={(syntheticEvent) => {
+              const statusCode = syntheticEvent?.nativeEvent?.statusCode || 0;
+              if (statusCode >= 500 && statusCode < 600) {
+                onError?.('Kaynak sunucu şu an bakımda. Lütfen daha sonra tekrar deneyin.');
+              }
+            }}
             onShouldStartLoadWithRequest={(request) => {
               if (shouldBlockNetworkRequest(request.url)) {
                 return false;
@@ -273,26 +278,8 @@ export default function NetworkChallengeResolver({
         ) : null}
       </View>
 
-      {!silent && !showWebView ? (
+      {!silent && (
         <View style={styles.overlay}>
-          {statusMessage && (
-            <View style={styles.statusToast}>
-              <Text style={styles.statusToastText}>{statusMessage}</Text>
-            </View>
-          )}
-
-          {debugMode && (
-            <View style={styles.debugBanner}>
-              <Text style={styles.debugTitle}>🐞 JNI HATA AYIKLAMA (DEBUG MODE)</Text>
-              <Text style={styles.debugText}>Scale: {PixelRatio.get()}</Text>
-              {lastTouchCoords && (
-                <Text style={styles.debugText}>
-                  Son Dokunuş ({lastTouchCoords.label}): Scaled DP({lastTouchCoords.scaledX}, {lastTouchCoords.scaledY})
-                </Text>
-              )}
-            </View>
-          )}
-
           <Text style={styles.overlayTitle}>{resolvingState}</Text>
 
           <TouchableOpacity activeOpacity={0.7} onPress={handlePercentTap}>
@@ -313,90 +300,11 @@ export default function NetworkChallengeResolver({
             />
           </View>
 
-          {/* Interactive Challenge Options Quick Bar */}
-          {challengeData && challengeData.options && (
-            <View style={styles.optionsContainer}>
-              <Text style={styles.optionsTitle}>{challengeData.questionText}</Text>
-              <View style={styles.optionsRow}>
-                {challengeData.options.map((opt) => (
-                  <TouchableOpacity
-                    key={opt.id}
-                    style={styles.optionButton}
-                    onPress={() => executeJNITouch(opt.physicalX, opt.physicalY, `Manual Choice (${opt.text})`)}
-                  >
-                    <Text style={styles.optionText}>{opt.text}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-          )}
-
-          {/* Canlı Log Ekranı */}
-          <View style={styles.resolverLogContainer}>
-            <TouchableOpacity 
-              style={styles.resolverLogHeader} 
-              onPress={() => setIsLogExpanded(prev => !prev)}
-              activeOpacity={0.7}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <View style={[styles.logStatusDot, { backgroundColor: logs.some(l => l.type === 'error') ? '#FF5555' : (logs.some(l => l.type === 'success' || (l.message && l.message.includes('BAŞARIYLA'))) ? '#50FA7B' : '#00E5FF') }]} />
-                <Text style={styles.resolverLogTitle}>⚡ Canlı Bot Log Konsolu ({logs.length})</Text>
-              </View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <TouchableOpacity onPress={() => setLogs([])} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                  <Text style={{ color: '#FF79C6', fontSize: 10 }}>Temizle</Text>
-                </TouchableOpacity>
-                <Ionicons name={isLogExpanded ? 'chevron-up' : 'chevron-down'} size={14} color="#00E5FF" />
-              </View>
-            </TouchableOpacity>
-            {isLogExpanded && (
-              <ScrollView 
-                style={styles.resolverLogList} 
-                contentContainerStyle={{ padding: 6 }}
-                nestedScrollEnabled={true}
-              >
-                {logs.length === 0 ? (
-                  <Text style={styles.emptyLogText}>Loglar bekleniyor...</Text>
-                ) : (
-                  logs.slice(0, 30).map((logItem) => (
-                    <View key={logItem.id} style={styles.logRow}>
-                      <Text style={styles.logTime}>[{logItem.time}]</Text>
-                      <Text style={[
-                        styles.logText,
-                        logItem.type === 'success' && { color: '#50FA7B' },
-                        logItem.type === 'warn' && { color: '#FFB86C' },
-                        logItem.type === 'error' && { color: '#FF5555' },
-                        logItem.type === 'info' && { color: '#8BE9FD' },
-                      ]}>
-                        {logItem.message}
-                      </Text>
-                    </View>
-                  ))
-                )}
-              </ScrollView>
-            )}
-          </View>
-
           <View style={styles.buttonRow}>
             <TouchableOpacity style={styles.cancelButton} onPress={onClose}>
               <Text style={styles.cancelButtonText}>İptal Et</Text>
             </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.manualButton}
-              onPress={() => setShowWebView(true)}
-            >
-              <Ionicons name="finger-print" size={18} color="#00E5FF" style={{ marginRight: 6 }} />
-              <Text style={styles.manualButtonText}>Tarayıcıyı Göster</Text>
-            </TouchableOpacity>
           </View>
-        </View>
-      ) : (
-        <View style={styles.floatingCloseContainer}>
-          <TouchableOpacity style={styles.floatingCloseButton} onPress={() => setShowWebView(false)}>
-            <Ionicons name="eye-off" size={20} color="#FFF" />
-            <Text style={styles.floatingCloseText}>Tarayıcıyı Gizle</Text>
-          </TouchableOpacity>
         </View>
       )}
     </View>

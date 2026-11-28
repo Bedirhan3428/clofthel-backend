@@ -260,6 +260,11 @@ export default function ResolveScreen({ route, navigation }) {
         if (prefs?.fansubPriority?.length > 0) userFansubPriority = prefs.fansubPriority;
       } catch (e) {}
       const streamRes = await resolveEpisodeStream(targetEpUrl, userFansubPriority);
+      if (streamRes && streamRes.maintenance) {
+        setErrorMsg('Kaynak sunucu şu an bakımda. Lütfen daha sonra tekrar deneyin.');
+        setLoading(false);
+        return;
+      }
       if (streamRes && streamRes.streamUrl) {
         if (hasNavigatedRef.current) return;
         hasNavigatedRef.current = true;

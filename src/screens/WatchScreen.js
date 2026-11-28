@@ -902,6 +902,13 @@ export default function WatchScreen({ route, navigation }) {
       // 1. Fast Path: Direct stream extraction (takes ~50-150ms)
       try {
         const directStream = await resolveEpisodeStream(targetUrl, playerPrefs?.fansubPriority);
+        if (directStream?.maintenance) {
+          setIsInlineResolving(false);
+          setInlineResolveUrl(null);
+          setInlineTargetEp(null);
+          showAlert('Sunucu Bakımda', 'Video kaynağı şu an bakımda. Lütfen daha sonra tekrar deneyin.');
+          return;
+        }
         if (directStream?.streamUrl) {
           const rawStreamToSave = directStream.streamUrl;
           let streamFinal = directStream.streamUrl;
@@ -977,7 +984,7 @@ export default function WatchScreen({ route, navigation }) {
           setInlineResolveState('Video oynatıcı aranıyor...');
         } else if (msg.includes('captcha tespit')) {
           setInlineResolveProgress(60);
-          setInlineResolveState('Bot koruması çözülüyor...');
+          setInlineResolveState('Bağlantı kuruluyor...');
         } else if (msg.includes('tekrar')) {
           setInlineResolveProgress(75);
           setInlineResolveState('Yeniden deneniyor...');
