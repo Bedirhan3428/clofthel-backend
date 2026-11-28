@@ -13,9 +13,9 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Clofthel â€” Anime Ä°zlemenin En Sade Hali",
+  title: "Clofthel — Anime İzlemenin En Sade Hali",
   description:
-    "ReklamsÄ±z, hÄ±zlÄ± ve modern Android anime uygulamasÄ±. Bulut senkronizasyonu, akÄ±llÄ± oynatÄ±cÄ± ve otomatik OTA gÃ¼ncellemelerle Clofthel v1.8.0.",
+    "Reklamsız, hızlı ve modern Android anime uygulaması. Bulut senkronizasyonu, akıllı oynatıcı ve otomatik OTA güncellemelerle Clofthel v1.8.0.",
   icons: {
     icon: "/mainLogo.png",
     apple: "/mainLogo.png",

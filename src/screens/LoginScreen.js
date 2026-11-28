@@ -27,7 +27,7 @@ try {
 WebBrowser.maybeCompleteAuthSession();
 
 export default function LoginScreen({ navigation }) {
-  const { login, googleLogin, loginAsTestUser, forgotPassword, resetPassword } = useContext(AuthContext);
+  const { login, googleLogin, forgotPassword, resetPassword } = useContext(AuthContext);
   const { showAlert } = useAlert();
 
   useEffect(() => {
@@ -129,13 +129,6 @@ export default function LoginScreen({ navigation }) {
     } else {
       setErrorMsg(result.error || 'Giriş yapılamadı.');
     }
-  };
-
-  const handleDevLogin = async () => {
-    setIsLoading(true);
-    await loginAsTestUser();
-    setIsLoading(false);
-    navigation.replace('Home');
   };
 
   const handleGoogleLogin = async () => {
@@ -289,16 +282,6 @@ export default function LoginScreen({ navigation }) {
             >
               <Ionicons name="logo-google" size={18} color={COLORS.textPrimary} />
               <Text style={styles.secondaryBtnText}>Google ile giriş yap</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.devBtn}
-              activeOpacity={0.75}
-              onPress={handleDevLogin}
-              disabled={isLoading}
-            >
-              <Ionicons name="flash-outline" size={16} color={COLORS.accentLight} />
-              <Text style={styles.devBtnText}>Test Hesabı</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -599,22 +582,6 @@ const styles = StyleSheet.create({
   secondaryBtnText: {
     color: COLORS.textPrimary,
     fontSize: 14.5,
-    fontWeight: FONT_WEIGHTS.semibold,
-  },
-  devBtn: {
-    height: 46,
-    borderRadius: BORDER_RADIUS.lg,
-    backgroundColor: COLORS.accentGlowSubtle,
-    borderWidth: 1,
-    borderColor: COLORS.borderAccent,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  devBtnText: {
-    color: COLORS.accentLight,
-    fontSize: 13.5,
     fontWeight: FONT_WEIGHTS.semibold,
   },
   footer: {

@@ -85,7 +85,7 @@ export async function sendPushTokenToBackend(token) {
   try {
     if (!token) return;
     const userToken = await AsyncStorage.getItem('userToken');
-    if (!userToken || userToken === 'dummy_dev_test_token') return;
+    if (!userToken) return;
 
     await apiFetch(`${API_BASE_URL}/profile/push-token`, {
       method: 'POST',

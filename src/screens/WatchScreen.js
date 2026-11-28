@@ -26,6 +26,7 @@ import { resolveEpisodeStream, searchAndExtractEpisodes } from '../services/ligh
 import { API_BASE_URL } from '../constants/config';
 import TouchInjector from '../modules/TouchInjector';
 import NetworkChallengeResolver from '../components/NetworkChallengeResolver';
+import IntroOverlay from '../components/IntroOverlay';
 import { scraperInjectedJs } from '../modules/ScraperScript';
 import { shouldBlockNetworkRequest } from '../modules/ResourceFilter';
 import * as ScreenOrientation from 'expo-screen-orientation';
@@ -160,6 +161,20 @@ export default function WatchScreen({ route, navigation }) {
   const [inlineResolveState, setInlineResolveState] = useState('');
   const [inlineResolveUrl, setInlineResolveUrl] = useState(null);
   const [inlineTargetEp, setInlineTargetEp] = useState(null);
+
+  const [showIntro, setShowIntro] = useState(() => !IS_WEB && Boolean(initialVideoUrl));
+  const introReleasedRef = useRef(IS_WEB || !initialVideoUrl);
+
+  const handleIntroReleaseMain = () => {
+    introReleasedRef.current = true;
+    if (!IS_WEB && webViewRef.current) {
+      webViewRef.current.injectJavaScript('if (window.releaseIntroHold) { window.releaseIntroHold(); } true;');
+    }
+  };
+
+  const handleIntroComplete = () => {
+    setShowIntro(false);
+  };
 
   useEffect(() => {
     setCurrentEpisodeNumber(initialEpisodeNumber);
@@ -1092,6 +1107,9 @@ export default function WatchScreen({ route, navigation }) {
       }
 
       if (data.type === 'playerReady') {
+        if (introReleasedRef.current && !IS_WEB && webViewRef.current) {
+          webViewRef.current.injectJavaScript('if (window.releaseIntroHold) { window.releaseIntroHold(); } true;');
+        }
         console.log('[WatchScreen] Player is ready. Syncing skip times & prefs...');
         if (aniSkipData) {
           sendControlCommand('setSkipTimes', aniSkipData);
@@ -1212,6 +1230,7 @@ export default function WatchScreen({ route, navigation }) {
                 playerPrefs={playerPrefs}
                 isFullscreen={isFullscreen}
                 aniSkipData={aniSkipData}
+                holdForIntro={!introReleasedRef.current}
                 key={`${currentEpisodeNumber}_${currentVideoUrl}_${playerPrefs?.buttonSize || 'medium'}`}
               />
             )
@@ -1220,6 +1239,12 @@ export default function WatchScreen({ route, navigation }) {
               <ActivityIndicator color={COLORS.accent} />
             </View>
           )}
+
+          <IntroOverlay
+            visible={showIntro}
+            onReleaseMain={handleIntroReleaseMain}
+            onComplete={handleIntroComplete}
+          />
 
           {isInlineResolving && (
             <View style={styles.inlineLoadingOverlay}>
@@ -1230,13 +1255,15 @@ export default function WatchScreen({ route, navigation }) {
 
           
           {/* Overlay Back Button on Video */}
-          <TouchableOpacity
-            style={styles.videoBackButton}
-            activeOpacity={0.7}
-            onPress={() => navigation.goBack()}
-          >
-            <Ionicons name="chevron-back" size={24} color="#FFF" />
-          </TouchableOpacity>
+          {!showIntro && (
+            <TouchableOpacity
+              style={styles.videoBackButton}
+              activeOpacity={0.7}
+              onPress={() => navigation.goBack()}
+            >
+              <Ionicons name="chevron-back" size={24} color="#FFF" />
+            </TouchableOpacity>
+          )}
         </View>
         
         {/* Details ScrollView */}
@@ -1777,7 +1804,7 @@ const getRefererForUrl = (url) => {
   return 'https://www.tranimeizle.live/';
 };
 
-const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, playerPrefs = {}, initialSkipTimes = null) => {
+const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, playerPrefs = {}, initialSkipTimes = null, holdForIntro = false) => {
   const prefs = {
     doubleTapEnabled: true,
     swipeSeekEnabled: true,
@@ -2620,10 +2647,32 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
           hasStartedPlaying = true;
         }, { passive: true });
         
+        let holdForIntro = ${holdForIntro ? 'true' : 'false'};
+
         video.addEventListener('canplay', () => {
           loadingOverlay.style.opacity = '0';
+          if (!holdForIntro && !hasStartedPlaying && video.paused) {
+            video.play().catch(() => {});
+          }
         }, { passive: true });
-        
+
+        function hideControlsForIntro() {
+          const ov = document.getElementById('controls-overlay');
+          if (ov) ov.classList.add('hidden');
+        }
+
+        function tryStartMainPlayback() {
+          if (holdForIntro) {
+            video.pause();
+            hideControlsForIntro();
+            return;
+          }
+          video.play().catch(e => {
+            console.log('Autoplay error, retrying:', e);
+            video.play().catch(() => {});
+          });
+        }
+
         function initPlayer() {
           const defaultSpeed = ${prefs.defaultSpeed};
           if (isMp4) {
@@ -2632,7 +2681,7 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
             video.addEventListener('loadedmetadata', function() {
               if (${startAt} > 0) video.currentTime = ${startAt};
               video.playbackRate = defaultSpeed;
-              video.play().catch(e => console.log('Autoplay blocked:', e));
+              tryStartMainPlayback();
             });
             sendToParent({ type: 'qualityLevels', levels: [] });
             sendToParent({ type: 'qualitySelected', index: -1, label: 'Otomatik' });
@@ -2697,10 +2746,7 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
               video.playbackRate = defaultSpeed;
               sendToParent({ type: 'speedSelected', speed: defaultSpeed, label: defaultSpeed === 1.0 ? 'Normal (1.0x)' : defaultSpeed + 'x' });
               if (${startAt} > 0) video.currentTime = ${startAt};
-              video.play().catch(e => {
-                console.log('Autoplay error, retrying:', e);
-                video.play().catch(() => {});
-              });
+              tryStartMainPlayback();
             });
             
             hls.on(Hls.Events.ERROR, function(event, data) {
@@ -2720,7 +2766,7 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
             video.addEventListener('loadedmetadata', function() {
               if (${startAt} > 0) video.currentTime = ${startAt};
               video.playbackRate = defaultSpeed;
-              video.play().catch(e => console.log('Autoplay blocked:', e));
+              tryStartMainPlayback();
             });
             sendToParent({ type: 'qualityLevels', levels: [] });
             sendToParent({ type: 'qualitySelected', index: -1, label: 'Otomatik' });
@@ -3421,8 +3467,25 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
           }
         });
 
+        window.releaseIntroHold = function() {
+          holdForIntro = false;
+          clearTimeout(controlsTimer);
+          controlsOverlay.classList.add('hidden');
+          loadingOverlay.style.opacity = '0';
+          video.play().catch(e => {
+            console.log('Post-intro play retry:', e);
+            video.play().catch(() => {});
+          });
+        };
+
         initPlayer();
-        showControls();
+        if (!holdForIntro) {
+          showControls();
+        } else {
+          clearTimeout(controlsTimer);
+          controlsOverlay.classList.add('hidden');
+          loadingOverlay.style.opacity = '0';
+        }
         updateLayoutMode();
       <\/script>
     </body>
@@ -3430,7 +3493,7 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
   `;
 };
 
-function VideoPlayerWrapper({ videoUrl, onMessage, webViewRef, clarityMode, startAt, playerPrefs, isFullscreen, aniSkipData }) {
+function VideoPlayerWrapper({ videoUrl, onMessage, webViewRef, clarityMode, startAt, playerPrefs, isFullscreen, aniSkipData, holdForIntro = false }) {
   const refererUrl = getRefererForUrl(videoUrl);
   console.log('[WatchScreen] Playing video directly with Referer baseUrl:', refererUrl);
 
@@ -3445,7 +3508,7 @@ function VideoPlayerWrapper({ videoUrl, onMessage, webViewRef, clarityMode, star
     isMp4 = true;
   }
 
-  const [initialHtml] = useState(() => generatePlayerHtml(videoSourceUrl, isMp4, clarityMode, startAt, playerPrefs, aniSkipData));
+  const [initialHtml] = useState(() => generatePlayerHtml(videoSourceUrl, isMp4, clarityMode, startAt, playerPrefs, aniSkipData, holdForIntro));
 
   useEffect(() => {
     if (webViewRef.current) {

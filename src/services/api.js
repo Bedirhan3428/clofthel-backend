@@ -418,7 +418,7 @@ export const getProfileData = async () => {
 export const toggleFavorite = async (animeId, animeMeta = null) => {
   try {
     const token = await AsyncStorage.getItem('userToken');
-    if (!token || token === 'dummy_dev_test_token') return null;
+    if (!token) return null;
 
     const payload = {
       animeId,
@@ -445,7 +445,7 @@ export const toggleFavorite = async (animeId, animeMeta = null) => {
 export const addToHistory = async (animeIdOrPayload, episode, currentTime) => {
   try {
     const token = await AsyncStorage.getItem('userToken');
-    if (!token || token === 'dummy_dev_test_token') return null;
+    if (!token) return null;
 
     const payload =
       animeIdOrPayload && typeof animeIdOrPayload === 'object'
@@ -490,7 +490,7 @@ export const addToHistory = async (animeIdOrPayload, episode, currentTime) => {
 export const removeFromHistoryApi = async (key) => {
   try {
     const token = await AsyncStorage.getItem('userToken');
-    if (!token || token === 'dummy_dev_test_token' || !key) return null;
+    if (!token || !key) return null;
 
     const response = await apiFetch(`${API_BASE_URL}/profile/history/${encodeURIComponent(String(key))}`, {
       method: 'DELETE',
@@ -509,7 +509,7 @@ export const removeFromHistoryApi = async (key) => {
 export const getPlayerPreferencesApi = async () => {
   try {
     const token = await AsyncStorage.getItem('userToken');
-    if (!token || token === 'dummy_dev_test_token') return null;
+    if (!token) return null;
 
     const response = await apiFetch(`${API_BASE_URL}/profile/preferences`, {
       headers: {
@@ -527,7 +527,7 @@ export const getPlayerPreferencesApi = async () => {
 export const savePlayerPreferencesApi = async (preferences) => {
   try {
     const token = await AsyncStorage.getItem('userToken');
-    if (!token || token === 'dummy_dev_test_token') return null;
+    if (!token) return null;
 
     const response = await apiFetch(`${API_BASE_URL}/profile/preferences`, {
       method: 'PUT',
@@ -609,7 +609,7 @@ export const deleteCustomList = async (listId) => {
 export const toggleAnimeInList = async (listId, animeId, animeMeta = null) => {
   try {
     const token = await AsyncStorage.getItem('userToken');
-    if (!token || token === 'dummy_dev_test_token') return null;
+    if (!token) return null;
 
     const response = await apiFetch(`${API_BASE_URL}/profile/lists/anime`, {
       method: 'POST',
@@ -1147,7 +1147,7 @@ export async function markAllNotificationsAsRead() {
 export async function sendTestNotificationApi(title, body) {
   try {
     const token = await AsyncStorage.getItem('userToken');
-    if (!token || token === 'dummy_dev_test_token') return null;
+    if (!token) return null;
 
     const response = await apiFetch(`${API_BASE_URL}/notifications/test`, {
       method: 'POST',

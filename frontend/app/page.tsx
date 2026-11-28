@@ -43,23 +43,23 @@ const APP_VERSION = '1.8.0';
 const PATCH_NOTES = [
   {
     version: 'v1.8.0',
-    date: 'GÃ¼ncel SÃ¼rÃ¼m',
-    text: 'Yeni Obsidian Minimal arayÃ¼z, Ä°zlemeye Devam Et ve ayarlar iÃ§in tam sunucu senkronizasyonu, 4 adÄ±mlÄ± yeni kayÄ±t akÄ±ÅŸÄ±, anlÄ±k bildirimler ve uzaktan OTA gÃ¼ncelleme desteÄŸi.',
+    date: 'Güncel Sürüm',
+    text: 'Yeni Obsidian Minimal arayüz, İzlemeye Devam Et ve ayarlar için tam sunucu senkronizasyonu, 4 adımlı yeni kayıt akışı, anlık bildirimler ve uzaktan OTA güncelleme desteği.',
   },
   {
     version: 'v1.7.0',
-    date: 'Ã–nceki SÃ¼rÃ¼m',
-    text: 'Resmi anime baÅŸlÄ±k logolarÄ±, yenilenen detay ekranÄ±, tek dokunuÅŸlu sezon seÃ§ici ve sinematik video oynatÄ±cÄ± arayÃ¼zÃ¼.',
+    date: 'Önceki Sürüm',
+    text: 'Resmi anime başlık logoları, yenilenen detay ekranı, tek dokunuşlu sezon seçici ve sinematik video oynatıcı arayüzü.',
   },
   {
     version: 'v1.3.01',
     date: '12 Temmuz 2026',
-    text: 'ARM32 ve ARM64 mimarileri tek kararlÄ± APK paketinde birleÅŸtirildi, oynatÄ±cÄ± kararlÄ±lÄ±ÄŸÄ± artÄ±rÄ±ldÄ±.',
+    text: 'ARM32 ve ARM64 mimarileri tek kararlı APK paketinde birleştirildi, oynatıcı kararlılığı artırıldı.',
   },
   {
     version: 'v1.2.0',
     date: '14 Haziran 2026',
-    text: 'AkÄ±llÄ± oynatÄ±cÄ± altyapÄ±sÄ±, fansub Ã¶nceliÄŸi ve AniList senkronizasyonu eklendi.',
+    text: 'Akıllı oynatıcı altyapısı, fansub önceliği ve AniList senkronizasyonu eklendi.',
   },
 ];
 
@@ -67,7 +67,7 @@ const FANSUBS = [
   'TRanimeizle',
   'Seisubs / Seicode',
   'BabaPro Fansub',
-  'TAÃ‡E',
+  'TAÇE',
   'Anisekai',
   'PuzzleSub',
   'Aoi Fansub',
@@ -132,10 +132,10 @@ function CommentsSection({ targetId }: { targetId: string }) {
         setAuthorName('');
         setContent('');
       } else {
-        setError(data.error || 'Yorum gÃ¶nderilemedi.');
+        setError(data.error || 'Yorum gönderilemedi.');
       }
     } catch {
-      setError('BaÄŸlantÄ± hatasÄ±.');
+      setError('Bağlantı hatası.');
     } finally {
       setSubmitting(false);
     }
@@ -205,14 +205,14 @@ function CommentsSection({ targetId }: { targetId: string }) {
         )}
         <input
           type="text"
-          placeholder="KullanÄ±cÄ± adÄ±n"
+          placeholder="Kullanıcı adın"
           value={authorName}
           onChange={(e) => setAuthorName(e.target.value)}
           className="bg-[#0a0a0c] border border-white/[0.08] rounded-xl px-4 py-3 text-sm text-[#f5f5f7] placeholder:text-[#63636e] outline-none focus:border-white/30 transition-colors"
           required
         />
         <textarea
-          placeholder="Yorumun veya eklenmesini istediÄŸin anime..."
+          placeholder="Yorumun veya eklenmesini istediğin anime..."
           value={content}
           onChange={(e) => setContent(e.target.value)}
           className="bg-[#0a0a0c] border border-white/[0.08] rounded-xl px-4 py-3 text-sm text-[#f5f5f7] placeholder:text-[#63636e] outline-none focus:border-white/30 transition-colors min-h-[104px] resize-y"
@@ -224,16 +224,16 @@ function CommentsSection({ targetId }: { targetId: string }) {
             disabled={submitting}
             className="bg-[#f5f5f7] hover:bg-white text-[#0a0a0c] font-semibold text-sm px-6 py-2.5 rounded-full transition-opacity disabled:opacity-40 cursor-pointer"
           >
-            {submitting ? 'GÃ¶nderiliyor...' : 'GÃ¶nder'}
+            {submitting ? 'Gönderiliyor...' : 'Gönder'}
           </button>
         </div>
       </form>
 
       {loading ? (
-        <div className="text-center py-8 text-[#63636e] text-sm">YÃ¼kleniyor...</div>
+        <div className="text-center py-8 text-[#63636e] text-sm">Yükleniyor...</div>
       ) : comments.length === 0 ? (
         <div className="text-center py-12 bg-[#121216] border border-white/[0.06] rounded-2xl text-[#63636e] text-sm">
-          HenÃ¼z yorum yok.
+          Henüz yorum yok.
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 max-h-[540px] overflow-y-auto pr-1 custom-scrollbar">
@@ -252,7 +252,7 @@ function CommentsSection({ targetId }: { targetId: string }) {
                       day: 'numeric',
                       month: 'short',
                     })}
-                    {c.isEdited ? ' Â· dÃ¼z.' : ''}
+                    {c.isEdited ? ' · düz.' : ''}
                   </span>
                 </div>
 
@@ -269,7 +269,7 @@ function CommentsSection({ targetId }: { targetId: string }) {
                         onClick={() => setEditingId(null)}
                         className="text-xs text-[#a1a1aa] hover:text-white px-2 py-1"
                       >
-                        Ä°ptal
+                        İptal
                       </button>
                       <button
                         type="button"
@@ -303,7 +303,7 @@ function CommentsSection({ targetId }: { targetId: string }) {
                       }}
                       className="text-[11px] text-[#a1a1aa] hover:text-white flex items-center gap-1 px-2 py-1 cursor-pointer"
                     >
-                      <FaEdit className="w-2.5 h-2.5" /> DÃ¼zenle
+                      <FaEdit className="w-2.5 h-2.5" /> Düzenle
                     </button>
                   </>
                 )}
@@ -335,15 +335,15 @@ export default function Home() {
     setIsSearching(false);
     try {
       const res = await fetch('/api/trending');
-      if (!res.ok) throw new Error('BaÄŸlantÄ± hatasÄ±');
+      if (!res.ok) throw new Error('Bağlantı hatası');
       const json = await res.json();
       if (json.success && Array.isArray(json.data)) {
         setAnimes(json.data);
       } else {
-        setError('Veriler alÄ±namadÄ±.');
+        setError('Veriler alınamadı.');
       }
     } catch {
-      setError('Trend animeler yÃ¼klenemedi.');
+      setError('Trend animeler yüklenemedi.');
     } finally {
       setLoading(false);
     }
@@ -370,7 +370,7 @@ export default function Home() {
 
     try {
       const res = await fetch(`/api/proxy/animes/search?q=${encodeURIComponent(query)}`);
-      if (!res.ok) throw new Error('Arama baÅŸarÄ±sÄ±z');
+      if (!res.ok) throw new Error('Arama başarısız');
       const json = await res.json();
       if (json.success && Array.isArray(json.data)) {
         const mappedAnimes: Anime[] = json.data.map((item: any) => ({
@@ -379,7 +379,7 @@ export default function Home() {
           title: item.anime_title || item.orijinal_ad || 'Bilinmeyen',
           titleRomaji: item.anime_title || '',
           cover: item.cover_image || '',
-          score: item.average_score ? (item.average_score / 10).toFixed(1) : 'â€”',
+          score: item.average_score ? (item.average_score / 10).toFixed(1) : '—',
           episodes: item.total_episodes || null,
           format: item.format || 'TV',
           genres: item.genres || [],
@@ -389,7 +389,7 @@ export default function Home() {
         setAnimes([]);
       }
     } catch {
-      setError('Arama sÄ±rasÄ±nda bir hata oluÅŸtu.');
+      setError('Arama sırasında bir hata oluştu.');
     } finally {
       setLoading(false);
     }
@@ -402,7 +402,7 @@ export default function Home() {
 
   return (
     <div className="min-h-screen bg-[#0a0a0c] text-[#f5f5f7] selection:bg-[#f43f5e] selection:text-white">
-      {/* â”€â”€ HEADER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+      {/* ── HEADER ──────────────────────────────────────── */}
       <header className="sticky top-0 z-50 w-full bg-[#0a0a0c]/85 backdrop-blur-xl border-b border-white/[0.06]">
         <div className="max-w-6xl mx-auto px-5 h-16 flex items-center justify-between">
           <Link href="/" className="flex items-center gap-2.5">
@@ -417,7 +417,7 @@ export default function Home() {
               Katalog
             </a>
             <a href="#changelog" className="hover:text-white transition-colors">
-              SÃ¼rÃ¼mler
+              Sürümler
             </a>
             <a href="#community" className="hover:text-white transition-colors">
               Topluluk
@@ -429,20 +429,20 @@ export default function Home() {
             className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#f5f5f7] hover:bg-white text-[#0a0a0c] text-xs sm:text-sm font-semibold transition-colors"
           >
             <FaDownload className="w-3 h-3" />
-            APK Ä°ndir
+            APK İndir
           </a>
         </div>
       </header>
 
       <main>
-        {/* â”€â”€ HERO â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+        {/* ── HERO ────────────────────────────────────────── */}
         <section className="relative px-5 pt-24 pb-20 md:pt-32 md:pb-28 overflow-hidden">
           <div className="pointer-events-none absolute top-0 left-1/2 -translate-x-1/2 w-[620px] h-[340px] bg-[#f43f5e]/[0.11] blur-[130px] rounded-full" />
 
           <div className="relative z-10 max-w-3xl mx-auto text-center flex flex-col items-center animate-fade-in">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#121216] border border-white/[0.08] text-xs font-medium text-[#a1a1aa] mb-7">
               <span className="w-1.5 h-1.5 rounded-full bg-[#f43f5e]" />
-              <span>Clofthel v{APP_VERSION} Â· Android</span>
+              <span>Clofthel v{APP_VERSION} · Android</span>
             </div>
 
             <h1 className="text-4xl sm:text-6xl md:text-7xl font-extrabold tracking-tight leading-[1.06] text-[#f5f5f7]">
@@ -452,7 +452,7 @@ export default function Home() {
             </h1>
 
             <p className="text-[#a1a1aa] text-base sm:text-lg max-w-xl mt-6 leading-relaxed">
-              ReklamsÄ±z akÄ±ÅŸ, bulut senkronizasyonu ve akÄ±llÄ± oynatÄ±cÄ± tek bir minimalist Android uygulamasÄ±nda.
+              Reklamsız akış, bulut senkronizasyonu ve akıllı oynatıcı tek bir minimalist Android uygulamasında.
             </p>
 
             <div
@@ -464,20 +464,20 @@ export default function Home() {
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-full bg-[#f5f5f7] hover:bg-white text-[#0a0a0c] font-bold text-sm sm:text-base transition-transform active:scale-[0.98]"
               >
                 <FaAndroid className="w-5 h-5 text-[#0a0a0c]" />
-                Android Ä°ndir (v{APP_VERSION})
+                Android İndir (v{APP_VERSION})
               </a>
 
               <a
                 href="#anime-database"
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-full bg-[#121216] hover:bg-[#17171c] border border-white/[0.08] text-[#f5f5f7] font-semibold text-sm sm:text-base transition-colors"
               >
-                KataloÄŸu KeÅŸfet
+                Kataloğu Keşfet
                 <FaArrowRight className="w-3.5 h-3.5 text-[#a1a1aa]" />
               </a>
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-2.5 mt-12">
-              {['ReklamsÄ±z', 'Bulut Senkronizasyon', 'Otomatik OTA', 'Ã–zel Listeler'].map(
+              {['Reklamsız', 'Bulut Senkronizasyon', 'Otomatik OTA', 'Özel Listeler'].map(
                 (tag) => (
                   <span
                     key={tag}
@@ -491,7 +491,7 @@ export default function Home() {
           </div>
         </section>
 
-        {/* â”€â”€ CATALOG â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+        {/* ── CATALOG ─────────────────────────────────────── */}
         <section
           id="anime-database"
           className="px-5 py-20 border-t border-white/[0.06] bg-[#0a0a0c]"
@@ -500,7 +500,7 @@ export default function Home() {
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-5">
               <div>
                 <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
-                  {isSearching ? 'Arama SonuÃ§larÄ±' : 'Trend Katalog'}
+                  {isSearching ? 'Arama Sonuçları' : 'Trend Katalog'}
                 </h2>
               </div>
 
@@ -571,10 +571,10 @@ export default function Home() {
                         />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center text-[#63636e] text-xs">
-                          GÃ¶rsel yok
+                          Görsel yok
                         </div>
                       )}
-                      {anime.score && anime.score !== 'N/A' && anime.score !== 'â€”' && (
+                      {anime.score && anime.score !== 'N/A' && anime.score !== '—' && (
                         <div className="absolute top-2 right-2 bg-[#0a0a0c]/80 backdrop-blur-md px-2 py-0.5 rounded-md text-[11px] font-semibold border border-white/10 flex items-center gap-1">
                           <FaStar className="w-2.5 h-2.5 text-[#f43f5e]" />
                           <span>{anime.score}</span>
@@ -590,8 +590,8 @@ export default function Home() {
                       </h3>
                       <div className="flex items-center gap-2 mt-1 text-xs text-[#63636e]">
                         <span>{anime.format || 'TV'}</span>
-                        <span>Â·</span>
-                        <span>{anime.episodes ? `${anime.episodes} BÃ¶lÃ¼m` : 'Devam ediyor'}</span>
+                        <span>·</span>
+                        <span>{anime.episodes ? `${anime.episodes} Bölüm` : 'Devam ediyor'}</span>
                       </div>
                     </div>
                   </Link>
@@ -599,19 +599,19 @@ export default function Home() {
               </div>
             ) : (
               <div className="text-center py-16 bg-[#121216] rounded-2xl border border-white/[0.06] text-[#63636e] text-sm">
-                SonuÃ§ bulunamadÄ±.
+                Sonuç bulunamadı.
               </div>
             )}
           </div>
         </section>
 
-        {/* â”€â”€ CHANGELOG â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+        {/* ── CHANGELOG ───────────────────────────────────── */}
         <section
           id="changelog"
           className="px-5 py-20 border-t border-white/[0.06] bg-[#0e0e12]"
         >
           <div className="max-w-4xl mx-auto flex flex-col gap-8">
-            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">SÃ¼rÃ¼m NotlarÄ±</h2>
+            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">Sürüm Notları</h2>
             <div className="flex flex-col divide-y divide-white/[0.06] bg-[#121216] border border-white/[0.07] rounded-2xl overflow-hidden">
               {PATCH_NOTES.map((note, idx) => (
                 <div key={idx} className="p-5 sm:p-6 flex flex-col sm:flex-row gap-2 sm:gap-8">
@@ -629,18 +629,18 @@ export default function Home() {
           </div>
         </section>
 
-        {/* â”€â”€ COMMUNITY â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+        {/* ── COMMUNITY ───────────────────────────────────── */}
         <section id="community" className="px-5 py-20 border-t border-white/[0.06]">
           <div className="max-w-4xl mx-auto flex flex-col gap-8">
-            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">Ä°stek & Yorumlar</h2>
+            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">İstek & Yorumlar</h2>
             <CommentsSection targetId="homepage" />
           </div>
         </section>
 
-        {/* â”€â”€ FANSUBS â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+        {/* ── FANSUBS ─────────────────────────────────────── */}
         <section className="px-5 py-16 border-t border-white/[0.06] bg-[#0e0e12]">
           <div className="max-w-5xl mx-auto flex flex-col items-center gap-6 text-center">
-            <h2 className="text-lg font-semibold text-[#a1a1aa]">EmeÄŸi GeÃ§en Fansub Ekipleri</h2>
+            <h2 className="text-lg font-semibold text-[#a1a1aa]">Emeği Geçen Fansub Ekipleri</h2>
             <div className="flex flex-wrap justify-center gap-2.5">
               {FANSUBS.map((name) => (
                 <span
@@ -655,22 +655,22 @@ export default function Home() {
         </section>
       </main>
 
-      {/* â”€â”€ FOOTER â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
+      {/* ── FOOTER ────────────────────────────────────────── */}
       <footer className="border-t border-white/[0.06] bg-[#0a0a0c] py-10 px-5">
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#63636e]">
           <div className="flex items-center gap-2">
             <img src="/mainLogo.png" alt="Clofthel" className="h-5 w-5 object-contain opacity-80" />
-            <span>Â© 2026 Clofthel</span>
+            <span>© 2026 Clofthel</span>
           </div>
           <div className="flex items-center gap-5">
             <Link href="/terms-of-service" className="hover:text-[#a1a1aa] transition-colors">
-              Hizmet ÅartlarÄ±
+              Hizmet Şartları
             </Link>
             <Link href="/privacy-policy" className="hover:text-[#a1a1aa] transition-colors">
-              Gizlilik PolitikasÄ±
+              Gizlilik Politikası
             </Link>
             <Link href="/security-policy" className="hover:text-[#a1a1aa] transition-colors">
-              GÃ¼venlik PolitikasÄ±
+              Güvenlik Politikası
             </Link>
           </div>
         </div>
