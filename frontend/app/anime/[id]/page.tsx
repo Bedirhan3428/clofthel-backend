@@ -209,13 +209,12 @@ export default function AnimePage() {
   return (
     <div className="min-h-screen bg-[#0a0a0c] text-[#f4f4f7] font-sans antialiased selection:bg-[#ff6b00] selection:text-black">
       {/* Header */}
-      <header className="sticky top-0 z-50 w-full px-6 py-4 bg-[#0a0a0c]/80 backdrop-blur-md border-b border-white/5">
-        <div className="max-w-6xl mx-auto flex justify-between items-center">
-          <Link href="/" className="flex items-center gap-3 group">
-            <img src="/mainLogo.png" alt="Clofthel Logo" className="h-10 w-auto transition-transform group-hover:scale-105" />
-            <span className="font-extrabold text-2xl tracking-tight bg-gradient-to-r from-[#ff6b00] to-[#ff8e3c] bg-clip-text text-transparent hidden sm:block">Clofthel</span>
+      <header className="sticky top-0 z-50 w-full px-5 h-16 flex items-center bg-[#0a0a0c]/85 backdrop-blur-xl border-b border-white/[0.06]">
+        <div className="max-w-6xl w-full mx-auto flex justify-between items-center">
+          <Link href="/" className="flex items-center">
+            <img src="/clofthel-wordmark-brush.png" alt="Clofthel" className="h-8 w-auto object-contain" />
           </Link>
-          <a href="/api/download-apk" download="Clofthel-v1.3.01-arm.apk" className="px-5 py-2.5 bg-gradient-to-r from-[#ff6b00] to-[#ff8e3c] text-black font-black text-xs md:text-sm rounded-xl shadow-lg shadow-[#ff6b00]/20 hover:scale-105 active:scale-95 transition-all">↓ Uygulamayı İndir</a>
+          <a href="/api/download-apk" className="px-4 py-2 bg-[#f5f5f7] hover:bg-white text-[#0a0a0c] font-semibold text-xs sm:text-sm rounded-full transition-colors">APK İndir</a>
         </div>
       </header>
 
@@ -242,6 +241,36 @@ export default function AnimePage() {
             </div>
             <h1 className="text-4xl md:text-6xl font-black tracking-tight leading-tight">{activeTitle}</h1>
             <p className="text-[#8e8e9f] text-sm md:text-base leading-relaxed max-w-2xl line-clamp-4">{description}</p>
+            <div className="flex flex-wrap justify-center md:justify-start gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = activeAnime?.anilist_id || activeAnime?._id;
+                  const downloadUrl = `${window.location.origin}/api/download-apk`;
+                  const ua = navigator.userAgent || '';
+                  const isAndroid = /Android/i.test(ua);
+                  const isChrome = /Chrome/i.test(ua) && !/Edge|OPR|SamsungBrowser|Firefox/i.test(ua);
+                  if (isAndroid && isChrome && targetId) {
+                    window.location.href = `intent://anime/${targetId}#Intent;scheme=clofthel;package=com.bedirhan.clofthel;S.browser_fallback_url=${encodeURIComponent(downloadUrl)};end`;
+                  } else if (isAndroid && targetId) {
+                    let opened = false;
+                    const onVis = () => { if (document.hidden) opened = true; };
+                    document.addEventListener('visibilitychange', onVis);
+                    window.location.href = `clofthel://anime/${targetId}`;
+                    setTimeout(() => {
+                      document.removeEventListener('visibilitychange', onVis);
+                      if (!opened && !document.hidden) window.location.href = downloadUrl;
+                    }, 1500);
+                  } else {
+                    window.location.href = downloadUrl;
+                  }
+                }}
+                className="inline-flex items-center gap-2.5 px-7 py-3.5 rounded-full bg-[#f5f5f7] hover:bg-white text-[#0a0a0c] font-bold text-sm cursor-pointer transition-transform active:scale-[0.98]"
+              >
+                <FaPlay className="w-3.5 h-3.5" />
+                Şimdi İzle
+              </button>
+            </div>
           </div>
         </section>
 
@@ -349,7 +378,7 @@ export default function AnimePage() {
 
       <footer className="border-t border-white/5 bg-[#0a0a0c] pt-12 pb-8 text-center text-[#8e8e9f] mt-4">
         <div className="max-w-4xl mx-auto px-6 flex flex-col gap-4 items-center">
-          <img src="/mainLogo.png" alt="Clofthel" className="h-12 w-auto" />
+          <img src="/clofthel-wordmark-brush.png" alt="Clofthel" className="h-7 w-auto object-contain opacity-85" />
           <div className="flex flex-wrap justify-center gap-5 text-xs text-[#8e8e9f]/60 font-medium">
             <Link href="/terms-of-service" className="hover:text-[#8e8e9f] transition-colors">Hizmet Şartları</Link>
             <span className="text-white/10">·</span>

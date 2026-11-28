@@ -1,4 +1,5 @@
 import React from 'react';
+import { Linking } from 'react-native';
 import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -44,6 +45,43 @@ const ClofthelTheme = {
 
 export default function App() {
   const lastNotificationResponse = Notifications.useLastNotificationResponse();
+
+  const handleDeepLinkUrl = React.useCallback((url) => {
+    if (!url || typeof url !== 'string') return;
+    // Matches clofthel://anime/154587 or https://clofthel.com.tr/anime/al/154587
+    const match = url.match(/(?:clofthel:\/\/anime\/|\/anime\/al\/|\/anime\/)([^/?#]+)/i);
+    if (!match || !match[1]) return;
+    const rawId = decodeURIComponent(match[1]).trim();
+    const numericId = /^\d+$/.test(rawId) ? Number(rawId) : null;
+    const animePayload = numericId
+      ? { _id: numericId, id: numericId, anilist_id: numericId }
+      : { _id: rawId, id: rawId };
+
+    const tryNavigate = (attempt = 0) => {
+      if (navigationRef.current?.isReady?.()) {
+        navigationRef.current.navigate('AnimeDetail', { anime: animePayload });
+      } else if (attempt < 15) {
+        setTimeout(() => tryNavigate(attempt + 1), 200);
+      }
+    };
+    tryNavigate();
+  }, []);
+
+  React.useEffect(() => {
+    Linking.getInitialURL()
+      .then((url) => {
+        if (url) handleDeepLinkUrl(url);
+      })
+      .catch(() => {});
+
+    const sub = Linking.addEventListener('url', ({ url }) => {
+      if (url) handleDeepLinkUrl(url);
+    });
+
+    return () => {
+      sub?.remove?.();
+    };
+  }, [handleDeepLinkUrl]);
 
   React.useEffect(() => {
     if (

@@ -369,22 +369,11 @@ export default function Home() {
     setError(null);
 
     try {
-      const res = await fetch(`/api/proxy/animes/search?q=${encodeURIComponent(query)}`);
+      const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
       if (!res.ok) throw new Error('Arama başarısız');
       const json = await res.json();
       if (json.success && Array.isArray(json.data)) {
-        const mappedAnimes: Anime[] = json.data.map((item: any) => ({
-          id: item.anilist_id || 0,
-          _id: item._id,
-          title: item.anime_title || item.orijinal_ad || 'Bilinmeyen',
-          titleRomaji: item.anime_title || '',
-          cover: item.cover_image || '',
-          score: item.average_score ? (item.average_score / 10).toFixed(1) : '—',
-          episodes: item.total_episodes || null,
-          format: item.format || 'TV',
-          genres: item.genres || [],
-        }));
-        setAnimes(mappedAnimes);
+        setAnimes(json.data);
       } else {
         setAnimes([]);
       }
@@ -405,11 +394,12 @@ export default function Home() {
       {/* ── HEADER ──────────────────────────────────────── */}
       <header className="sticky top-0 z-50 w-full bg-[#0a0a0c]/85 backdrop-blur-xl border-b border-white/[0.06]">
         <div className="max-w-6xl mx-auto px-5 h-16 flex items-center justify-between">
-          <Link href="/" className="flex items-center gap-2.5">
-            <img src="/mainLogo.png" alt="Clofthel" className="h-8 w-8 object-contain" />
-            <span className="font-bold text-lg tracking-tight text-[#f5f5f7]">
-              Clof<span className="text-[#f43f5e]">thel</span>
-            </span>
+          <Link href="/" className="flex items-center">
+            <img
+              src="/clofthel-wordmark-brush.png"
+              alt="Clofthel"
+              className="h-8 w-auto object-contain"
+            />
           </Link>
 
           <nav className="hidden md:flex items-center gap-7 text-sm text-[#a1a1aa] font-medium">
@@ -658,9 +648,13 @@ export default function Home() {
       {/* ── FOOTER ────────────────────────────────────────── */}
       <footer className="border-t border-white/[0.06] bg-[#0a0a0c] py-10 px-5">
         <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#63636e]">
-          <div className="flex items-center gap-2">
-            <img src="/mainLogo.png" alt="Clofthel" className="h-5 w-5 object-contain opacity-80" />
-            <span>© 2026 Clofthel</span>
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/clofthel-wordmark-brush.png"
+              alt="Clofthel"
+              className="h-6 w-auto object-contain opacity-85"
+            />
+            <span>© 2026</span>
           </div>
           <div className="flex items-center gap-5">
             <Link href="/terms-of-service" className="hover:text-[#a1a1aa] transition-colors">

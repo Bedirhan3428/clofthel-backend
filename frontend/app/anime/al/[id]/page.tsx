@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
-import { FaAndroid, FaWindows, FaStar, FaExclamationTriangle, FaDatabase } from 'react-icons/fa';
+import { FaAndroid, FaStar, FaPlay, FaDownload, FaArrowLeft } from 'react-icons/fa';
 
 interface AniListAnime {
   id: number;
@@ -18,13 +18,6 @@ interface AniListAnime {
   description: string | null;
   startDate: { year: number | null };
   studios: { nodes: { name: string }[] };
-}
-
-interface DbAnime {
-  _id: string;
-  tranimeizle_slug: string;
-  total_episodes: number | null;
-  format: string | null;
 }
 
 const QUERY = `
@@ -47,17 +40,59 @@ const QUERY = `
 `;
 
 const FORMAT_LABEL: Record<string, string> = {
-  TV: 'Dizi', MOVIE: 'Film', OVA: 'OVA', ONA: 'ONA', SPECIAL: 'Özel'
+  TV: 'Dizi',
+  MOVIE: 'Film',
+  OVA: 'OVA',
+  ONA: 'ONA',
+  SPECIAL: 'Özel',
 };
 
 const STATUS_LABEL: Record<string, string> = {
-  FINISHED: 'Tamamlandı', RELEASING: 'Devam Ediyor', NOT_YET_RELEASED: 'Yakında', CANCELLED: 'İptal'
+  FINISHED: 'Tamamlandı',
+  RELEASING: 'Devam Ediyor',
+  NOT_YET_RELEASED: 'Yakında',
+  CANCELLED: 'İptal',
 };
+
+function openAnimeInAppOrDownload(animeId: number | string) {
+  const downloadUrl = `${window.location.origin}/api/download-apk`;
+  const ua = navigator.userAgent || '';
+  const isAndroid = /Android/i.test(ua);
+  const isChrome = /Chrome/i.test(ua) && !/Edge|OPR|SamsungBrowser|Firefox/i.test(ua);
+
+  if (isAndroid && isChrome) {
+    // Native Android Chrome Intent: opens Clofthel directly on this anime, or falls back to APK download if not installed
+    const intentUrl = `intent://anime/${animeId}#Intent;scheme=clofthel;package=com.bedirhan.clofthel;S.browser_fallback_url=${encodeURIComponent(downloadUrl)};end`;
+    window.location.href = intentUrl;
+    return;
+  }
+
+  if (isAndroid) {
+    // Other Android browsers: attempt custom scheme and fall back to APK download if app didn't open
+    let appOpened = false;
+    const onVisibility = () => {
+      if (document.hidden) {
+        appOpened = true;
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.location.href = `clofthel://anime/${animeId}`;
+    setTimeout(() => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (!appOpened && !document.hidden) {
+        window.location.href = downloadUrl;
+      }
+    }, 1500);
+    return;
+  }
+
+  // Desktop / non-Android: start APK download directly
+  window.location.href = downloadUrl;
+}
 
 export default function AniListDetailPage() {
   const { id } = useParams();
   const [anime, setAnime] = useState<AniListAnime | null>(null);
-  const [dbAnime, setDbAnime] = useState<DbAnime | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -65,32 +100,21 @@ export default function AniListDetailPage() {
     if (!id) return;
     async function load() {
       try {
-        // AniList ve Backend sorgularını paralel çalıştır
-        const [aniRes, dbRes] = await Promise.allSettled([
-          fetch('https://graphql.anilist.co', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-            body: JSON.stringify({ query: QUERY, variables: { id: Number(id) } }),
-          }),
-          fetch(`/api/proxy/animes/by-anilist/${id}`),
-        ]);
+        const res = await fetch('https://graphql.anilist.co', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ query: QUERY, variables: { id: Number(id) } }),
+        });
 
-        // AniList sonucu
-        if (aniRes.status === 'fulfilled' && aniRes.value.ok) {
-          const json = await aniRes.value.json();
-          if (json?.data?.Media) setAnime(json.data.Media);
-          else setError('Anime bulunamadı.');
+        if (!res.ok) throw new Error('AniList bağlantısı başarısız.');
+        const json = await res.json();
+        if (json?.data?.Media) {
+          setAnime(json.data.Media);
         } else {
-          setError('AniList bağlantısı başarısız.');
-        }
-
-        // DB sonucu (opsiyonel, bulunamazsa sorun değil)
-        if (dbRes.status === 'fulfilled' && dbRes.value.ok) {
-          const json = await dbRes.value.json();
-          if (json?.success && json?.data) setDbAnime(json.data);
+          setError('Anime bulunamadı.');
         }
       } catch {
-        setError('Bir hata oluştu.');
+        setError('Anime bilgileri alınamadı.');
       } finally {
         setLoading(false);
       }
@@ -98,149 +122,195 @@ export default function AniListDetailPage() {
     load();
   }, [id]);
 
-  if (loading) return (
-    <div className="min-h-screen bg-[#0a0a0c] flex items-center justify-center">
-      <div className="w-12 h-12 border-4 border-[#ff6b00]/20 border-t-[#ff6b00] rounded-full animate-spin" />
-    </div>
-  );
-
-  if (error || !anime) return (
-    <div className="min-h-screen bg-[#0a0a0c] text-[#f4f4f7] flex flex-col items-center justify-center gap-4 p-6">
-      <div className="bg-red-500/10 border border-red-500/20 text-red-400 p-6 rounded-2xl text-center max-w-md flex flex-col items-center">
-        <FaExclamationTriangle className="w-8 h-8 mb-2 opacity-80" />
-        <p className="font-bold mb-1">Hata</p>
-        <p className="text-sm">{error || 'Anime bulunamadı.'}</p>
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#0a0a0c] flex items-center justify-center">
+        <div className="w-9 h-9 border-2 border-white/15 border-t-[#f43f5e] rounded-full animate-spin" />
       </div>
-      <Link href="/" className="px-6 py-2 bg-white/5 hover:bg-white/10 rounded-xl transition-all text-sm font-bold text-[#f4f4f7]">Ana Sayfaya Dön</Link>
-    </div>
-  );
+    );
+  }
+
+  if (error || !anime) {
+    return (
+      <div className="min-h-screen bg-[#0a0a0c] text-[#f5f5f7] flex flex-col items-center justify-center gap-4 p-6">
+        <p className="text-sm text-[#a1a1aa]">{error || 'Anime bulunamadı.'}</p>
+        <Link
+          href="/"
+          className="px-5 py-2.5 rounded-full bg-[#121216] border border-white/10 text-sm font-semibold hover:bg-[#17171c] transition-colors"
+        >
+          Ana Sayfaya Dön
+        </Link>
+      </div>
+    );
+  }
 
   const title = anime.title.english || anime.title.romaji || anime.title.native || 'Bilinmeyen';
-  const score = anime.averageScore ? (anime.averageScore / 10).toFixed(1) : 'N/A';
+  const score = anime.averageScore ? (anime.averageScore / 10).toFixed(1) : null;
   const studio = anime.studios?.nodes?.[0]?.name;
-  const description = anime.description?.replace(/<[^>]*>/g, '') || 'Bu anime hakkında açıklama bulunmuyor.';
+  const description = anime.description?.replace(/<[^>]*>/g, '').trim() || '';
 
   return (
-    <div className="min-h-screen bg-[#0a0a0c] text-[#f4f4f7] font-sans antialiased selection:bg-[#ff6b00] selection:text-black">
-      {/* Header */}
-      <header className="sticky top-0 z-50 w-full px-6 py-4 bg-[#0a0a0c]/80 backdrop-blur-md border-b border-white/5">
-        <div className="max-w-6xl mx-auto flex justify-between items-center">
-          <Link href="/" className="flex items-center gap-3 group">
-            <img src="/mainLogo.png" alt="Clofthel" className="h-10 w-auto group-hover:scale-105 transition-transform" />
-            <span className="font-extrabold text-2xl tracking-tight bg-gradient-to-r from-[#ff6b00] to-[#ff8e3c] bg-clip-text text-transparent hidden sm:block">Clofthel</span>
+    <div className="min-h-screen bg-[#0a0a0c] text-[#f5f5f7] selection:bg-[#f43f5e] selection:text-white flex flex-col">
+      {/* ── HEADER ──────────────────────────────────────── */}
+      <header className="sticky top-0 z-50 w-full bg-[#0a0a0c]/85 backdrop-blur-xl border-b border-white/[0.06]">
+        <div className="max-w-6xl mx-auto px-5 h-16 flex items-center justify-between">
+          <Link href="/" className="flex items-center">
+            <img
+              src="/clofthel-wordmark-brush.png"
+              alt="Clofthel"
+              className="h-8 w-auto object-contain"
+            />
           </Link>
-          <a href="/api/download-apk" download="Clofthel-v1.3.01-arm.apk" className="px-5 py-2.5 bg-gradient-to-r from-[#ff6b00] to-[#ff8e3c] text-black font-black text-xs md:text-sm rounded-xl shadow-lg shadow-[#ff6b00]/20 hover:scale-105 active:scale-95 transition-all">
-            ↓ Uygulamayı İndir
+          <a
+            href="/api/download-apk"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#f5f5f7] hover:bg-white text-[#0a0a0c] text-xs sm:text-sm font-semibold transition-colors"
+          >
+            <FaDownload className="w-3 h-3" />
+            APK İndir
           </a>
         </div>
       </header>
 
-      {/* Banner */}
+      {/* ── HERO BANNER ─────────────────────────────────── */}
       {anime.bannerImage && (
-        <div className="absolute top-0 left-0 w-full h-[50vh] z-0 overflow-hidden opacity-25">
-          <img src={anime.bannerImage} alt="Banner" className="w-full h-full object-cover blur-sm" />
-          <div className="absolute inset-0 bg-gradient-to-b from-transparent to-[#0a0a0c]" />
+        <div className="relative w-full h-56 sm:h-72 md:h-80 overflow-hidden bg-[#121216]">
+          <img
+            src={anime.bannerImage}
+            alt={title}
+            className="w-full h-full object-cover opacity-55"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-[#0a0a0c]/20 via-[#0a0a0c]/55 to-[#0a0a0c]" />
         </div>
       )}
 
-      <main className="relative z-10 max-w-6xl mx-auto px-6 py-12 flex flex-col gap-12 mt-10 md:mt-20">
+      {/* ── MAIN CONTENT ────────────────────────────────── */}
+      <main
+        className={`relative z-10 max-w-5xl w-full mx-auto px-5 pb-20 flex-1 ${
+          anime.bannerImage ? '-mt-24 sm:-mt-28' : 'pt-10'
+        }`}
+      >
+        <Link
+          href="/"
+          className="inline-flex items-center gap-2 text-xs font-medium text-[#a1a1aa] hover:text-white mb-6 transition-colors"
+        >
+          <FaArrowLeft className="w-3 h-3" />
+          Kataloğa Dön
+        </Link>
 
-        {/* Üst Bilgi Paneli */}
-        <section className="flex flex-col md:flex-row gap-8 md:gap-12 bg-[#121217]/80 border border-white/5 rounded-3xl p-6 md:p-10 backdrop-blur-xl shadow-2xl relative overflow-hidden">
-          <div className="absolute top-0 right-0 w-96 h-96 bg-[#ff6b00]/10 blur-[120px] rounded-full pointer-events-none" />
-          <div className="flex-shrink-0 mx-auto md:mx-0 w-56 md:w-64 aspect-[5/7] rounded-2xl overflow-hidden border border-white/10 shadow-2xl">
-            <img src={anime.coverImage.extraLarge || anime.coverImage.large} alt={title} className="w-full h-full object-cover" />
+        <div className="bg-[#121216] border border-white/[0.08] rounded-2xl p-6 sm:p-8 flex flex-col md:flex-row gap-7 sm:gap-9">
+          {/* Poster */}
+          <div className="w-44 sm:w-56 shrink-0 mx-auto md:mx-0">
+            <div className="aspect-[2/3] rounded-xl overflow-hidden bg-[#17171c] border border-white/10">
+              <img
+                src={anime.coverImage.extraLarge || anime.coverImage.large}
+                alt={title}
+                className="w-full h-full object-cover"
+              />
+            </div>
           </div>
-          <div className="flex flex-col justify-center gap-4 text-center md:text-left z-10">
-            <div className="flex flex-wrap justify-center md:justify-start gap-2">
-              <span className="bg-[#ff6b00]/10 border border-[#ff6b00]/25 px-3 py-1 rounded-xl text-xs font-black text-[#ff6b00] uppercase tracking-wider">
-                {FORMAT_LABEL[anime.format] || anime.format}
-              </span>
-              <span className="bg-[#ff6b00]/10 border border-[#ff6b00]/25 px-3 py-1 rounded-xl text-xs font-black text-[#ff6b00] uppercase tracking-wider flex items-center gap-1">
-                <FaStar className="w-3 h-3" /> {score}
-              </span>
-              {(anime.episodes || dbAnime?.total_episodes) && (
-                <span className="bg-white/5 border border-white/10 px-3 py-1 rounded-xl text-xs font-black text-[#8e8e9f] uppercase tracking-wider">
-                  {anime.episodes || dbAnime?.total_episodes} Bölüm
-                </span>
-              )}
-              <span className="bg-white/5 border border-white/10 px-3 py-1 rounded-xl text-xs font-black text-[#8e8e9f] uppercase tracking-wider">
-                {STATUS_LABEL[anime.status] || anime.status}
-              </span>
-              {dbAnime && (
-                <span className="bg-green-500/10 border border-green-500/20 px-3 py-1 rounded-xl text-xs font-black text-green-400 uppercase tracking-wider flex items-center gap-1">
-                  <FaDatabase className="w-3 h-3" /> Arşivde Mevcut
-                </span>
-              )}
-            </div>
-            <h1 className="text-3xl md:text-5xl font-black tracking-tight leading-tight">{title}</h1>
-            {anime.title.romaji && anime.title.english && (
-              <p className="text-[#8e8e9f] text-sm font-medium">{anime.title.romaji}</p>
-            )}
-            <div className="flex flex-wrap gap-2 justify-center md:justify-start">
-              {anime.genres.slice(0, 5).map(g => (
-                <span key={g} className="text-[10px] font-black uppercase tracking-wider bg-white/5 border border-white/10 px-2.5 py-1 rounded-lg text-[#8e8e9f]">{g}</span>
-              ))}
-            </div>
-            <p className="text-[#8e8e9f] text-sm leading-relaxed max-w-2xl line-clamp-4">{description}</p>
-            {(studio || anime.startDate?.year) && (
-              <p className="text-[#8e8e9f]/60 text-xs font-medium">
-                {studio && <span>{studio}</span>}
-                {studio && anime.startDate?.year && <span> · </span>}
-                {anime.startDate?.year && <span>{anime.startDate.year}</span>}
-              </p>
-            )}
 
-            {/* DB'de bulunduysa detay sayfasına link ver */}
-            {dbAnime && (
-              <Link
-                href={`/anime/${dbAnime._id}`}
-                className="inline-flex items-center gap-2 self-center md:self-start mt-2 px-5 py-2.5 bg-white/5 border border-white/10 hover:bg-white/10 hover:border-[#ff6b00]/30 rounded-xl transition-all text-sm font-black"
+          {/* Info & CTA */}
+          <div className="flex-1 flex flex-col justify-between gap-5 text-center md:text-left">
+            <div className="flex flex-col gap-3.5">
+              <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 text-xs font-semibold">
+                <span className="px-2.5 py-1 rounded-md bg-[#f43f5e]/15 border border-[#f43f5e]/30 text-[#fb7185]">
+                  {FORMAT_LABEL[anime.format] || anime.format}
+                </span>
+                {score && (
+                  <span className="px-2.5 py-1 rounded-md bg-white/[0.05] border border-white/[0.08] text-[#f5f5f7] inline-flex items-center gap-1">
+                    <FaStar className="w-3 h-3 text-[#f43f5e]" />
+                    {score}
+                  </span>
+                )}
+                {anime.episodes && (
+                  <span className="px-2.5 py-1 rounded-md bg-white/[0.05] border border-white/[0.08] text-[#a1a1aa]">
+                    {anime.episodes} Bölüm
+                  </span>
+                )}
+                <span className="px-2.5 py-1 rounded-md bg-white/[0.05] border border-white/[0.08] text-[#a1a1aa]">
+                  {STATUS_LABEL[anime.status] || anime.status}
+                </span>
+              </div>
+
+              <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight leading-tight text-[#f5f5f7]">
+                {title}
+              </h1>
+
+              {anime.title.romaji && anime.title.romaji !== title && (
+                <p className="text-xs sm:text-sm text-[#63636e] -mt-1.5">{anime.title.romaji}</p>
+              )}
+
+              {anime.genres?.length > 0 && (
+                <div className="flex flex-wrap justify-center md:justify-start gap-1.5">
+                  {anime.genres.slice(0, 5).map((g) => (
+                    <span
+                      key={g}
+                      className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-[#17171c] border border-white/[0.06] text-[#a1a1aa]"
+                    >
+                      {g}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {description && (
+                <p className="text-sm text-[#a1a1aa] leading-relaxed line-clamp-5">{description}</p>
+              )}
+
+              {(studio || anime.startDate?.year) && (
+                <p className="text-xs text-[#63636e]">
+                  {studio}
+                  {studio && anime.startDate?.year ? ' · ' : ''}
+                  {anime.startDate?.year}
+                </p>
+              )}
+            </div>
+
+            {/* Action Buttons */}
+            <div className="flex flex-col sm:flex-row items-center gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => openAnimeInAppOrDownload(anime.id)}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-full bg-[#f5f5f7] hover:bg-white text-[#0a0a0c] font-bold text-sm transition-transform active:scale-[0.98] cursor-pointer"
               >
-                <FaDatabase className="text-[#ff6b00]" />
-                Tüm Bölümleri Gör →
-              </Link>
-            )}
-          </div>
-        </section>
+                <FaPlay className="w-3.5 h-3.5" />
+                Şimdi İzle
+              </button>
 
-        {/* İndirme CTA */}
-        <section className="relative bg-gradient-to-r from-[#ff6b00] to-[#ff8e3c] rounded-3xl p-8 md:p-12 text-black shadow-2xl shadow-[#ff6b00]/20 overflow-hidden flex flex-col md:flex-row items-center justify-between gap-8">
-          <div className="absolute -right-20 -top-20 w-64 h-64 bg-white/20 blur-3xl rounded-full pointer-events-none" />
-          <div className="absolute -left-20 -bottom-20 w-64 h-64 bg-black/10 blur-3xl rounded-full pointer-events-none" />
-          <div className="flex flex-col gap-3 relative z-10 text-center md:text-left max-w-xl">
-            <div className="inline-flex items-center justify-center md:justify-start gap-2 text-black/80 font-black text-xs uppercase tracking-widest mb-2">
-              <span className="bg-black text-white px-2 py-1 rounded-md">AI Native 4K</span>
-              <span>Reklamsız &amp; Ücretsiz</span>
+              <a
+                href="/api/download-apk"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-full bg-[#17171c] hover:bg-[#202026] border border-white/[0.08] text-[#f5f5f7] font-semibold text-sm transition-colors"
+              >
+                <FaAndroid className="w-4 h-4 text-[#a1a1aa]" />
+                Android APK İndir
+              </a>
             </div>
-            <h2 className="text-3xl md:text-4xl font-black">{title} İzlemek İster Misin?</h2>
-            <p className="text-black/80 font-bold text-sm md:text-base leading-relaxed">
-              Bu animeyi reklamsız, donmadan ve <b>AI Native 4K</b> kalitesiyle izlemek ya da cihazına indirmek için Clofthel uygulamasını hemen edinebilirsin.
-            </p>
           </div>
-          <div className="flex flex-col sm:flex-row gap-4 relative z-10 w-full md:w-auto">
-            <button disabled className="flex items-center justify-center gap-3 bg-black/10 text-black/50 px-8 py-4 rounded-2xl font-black cursor-not-allowed border border-black/10">
-              <FaWindows className="w-6 h-6 opacity-50" /> Windows (Yakında)
-            </button>
-            <a href="/api/download-apk" download="Clofthel-v1.3.01-arm.apk" className="flex items-center justify-center gap-3 bg-white text-black px-8 py-4 rounded-2xl font-black hover:bg-white/90 active:scale-95 transition-all shadow-xl">
-              <FaAndroid className="w-6 h-6 text-[#3DDC84]" /> Android (APK) İndir
-            </a>
-          </div>
-        </section>
-
+        </div>
       </main>
 
-      <footer className="border-t border-white/5 bg-[#0a0a0c] pt-12 pb-8 text-center text-[#8e8e9f] mt-12">
-        <div className="max-w-4xl mx-auto px-6 flex flex-col gap-4 items-center">
-          <img src="/mainLogo.png" alt="Clofthel" className="h-12 w-auto" />
-          <div className="flex flex-wrap justify-center gap-5 text-xs text-[#8e8e9f]/60 font-medium">
-            <Link href="/terms-of-service" className="hover:text-[#8e8e9f] transition-colors">Hizmet Şartları</Link>
-            <span className="text-white/10">·</span>
-            <Link href="/privacy-policy" className="hover:text-[#8e8e9f] transition-colors">Gizlilik Politikası</Link>
-            <span className="text-white/10">·</span>
-            <Link href="/security-policy" className="hover:text-[#8e8e9f] transition-colors">Güvenlik Politikası</Link>
+      {/* ── FOOTER ────────────────────────────────────────── */}
+      <footer className="border-t border-white/[0.06] bg-[#0a0a0c] py-8 px-5">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#63636e]">
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/clofthel-wordmark-brush.png"
+              alt="Clofthel"
+              className="h-6 w-auto object-contain opacity-85"
+            />
+            <span>© 2026</span>
           </div>
-          <p className="text-xs font-bold opacity-30 tracking-wider mt-2">© 2026 CLOFTHEL</p>
+          <div className="flex items-center gap-5">
+            <Link href="/terms-of-service" className="hover:text-[#a1a1aa] transition-colors">
+              Hizmet Şartları
+            </Link>
+            <Link href="/privacy-policy" className="hover:text-[#a1a1aa] transition-colors">
+              Gizlilik Politikası
+            </Link>
+            <Link href="/security-policy" className="hover:text-[#a1a1aa] transition-colors">
+              Güvenlik Politikası
+            </Link>
+          </div>
         </div>
       </footer>
     </div>

@@ -335,13 +335,10 @@ export default function HomeScreen() {
         <StatusBar barStyle="light-content" backgroundColor="transparent" translucent={true} />
         <View style={styles.splashBrand}>
           <Image
-            source={require('../../assets/mainLogo.png')}
-            style={{ width: 52, height: 52 }}
+            source={require('../../assets/clofthel-wordmark-brush.png')}
+            style={{ width: 230, height: 76 }}
             contentFit="contain"
           />
-          <Text style={styles.splashWordmark}>
-            lof<Text style={{ color: COLORS.accent }}>thel</Text>
-          </Text>
         </View>
       </View>
     );

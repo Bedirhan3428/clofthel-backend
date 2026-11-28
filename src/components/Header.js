@@ -38,16 +38,10 @@ export default function Header() {
       {/* ── Brand ───────────────────────────────────── */}
       <View style={styles.logoContainer}>
         <Image
-          source={require('../../assets/mainLogo.png')}
-          style={styles.logoMark}
+          source={require('../../assets/clofthel-wordmark-brush.png')}
+          style={styles.logoWordmark}
           contentFit="contain"
         />
-        <Text style={styles.logoText}>
-          lof
-          <Text style={[styles.logoAccent, { color: isBotBypassed ? COLORS.accent : COLORS.textPrimary }]}>
-            thel
-          </Text>
-        </Text>
       </View>
 
       {/* ── Actions ─────────────────────────────────── */}
@@ -114,19 +108,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
-  logoMark: {
-    width: 34,
-    height: 34,
-  },
-  logoText: {
-    marginLeft: -3,
-    fontSize: 23,
-    fontWeight: FONT_WEIGHTS.heavy,
-    color: COLORS.textPrimary,
-    letterSpacing: -0.4,
-  },
-  logoAccent: {
-    color: COLORS.accent,
+  logoWordmark: {
+    width: 122,
+    height: 36,
   },
   actions: {
     flexDirection: 'row',

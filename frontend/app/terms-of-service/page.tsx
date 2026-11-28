@@ -46,8 +46,7 @@ export default function TermsPage() {
       <header className="sticky top-0 z-50 w-full px-6 py-4 bg-[#0a0a0c]/80 backdrop-blur-md border-b border-white/5">
         <div className="max-w-5xl mx-auto flex justify-between items-center">
           <Link href="/" className="flex items-center gap-3 group">
-            <img src="/mainLogo.png" alt="Clofthel" className="h-9 w-auto group-hover:scale-105 transition-transform" />
-            <span className="font-extrabold text-xl tracking-tight bg-gradient-to-r from-[#ff6b00] to-[#ff8e3c] bg-clip-text text-transparent hidden sm:block">Clofthel</span>
+            <img src="/clofthel-wordmark-brush.png" alt="Clofthel" className="h-8 w-auto object-contain" />
           </Link>
           <Link href="/" className="text-sm text-[#8e8e9f] hover:text-white transition-colors font-medium">← Ana Sayfa</Link>
         </div>
