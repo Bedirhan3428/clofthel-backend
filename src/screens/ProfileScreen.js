@@ -343,7 +343,9 @@ export default function ProfileScreen({ navigation }) {
                       navigation.navigate('AnimeDetail', {
                         anime: {
                           ...anime,
-                          _id: anime._id,
+                          _id: anime.anilist_id || anime._id,
+                          id: anime.anilist_id || anime._id,
+                          mongo_id: anime._id,
                           anilist_id: anime.anilist_id,
                           title: animeName,
                         },
@@ -439,7 +441,9 @@ export default function ProfileScreen({ navigation }) {
                             navigation.navigate('AnimeDetail', {
                               anime: {
                                 ...anime,
-                                _id: anime._id,
+                                _id: anime.anilist_id || anime._id,
+                                id: anime.anilist_id || anime._id,
+                                mongo_id: anime._id,
                                 anilist_id: anime.anilist_id,
                                 title: animeName,
                               },

@@ -90,6 +90,12 @@ const STICKY_HEADER_HEIGHT = 56;
 const LOGO_BOX_HEIGHT = 132;
 const INITIAL_LOGO_TOP = HERO_HEIGHT - 178;
 
+const toPureAniListId = (val) => {
+  if (typeof val === 'number' && Number.isFinite(val) && val > 0) return val;
+  if (typeof val === 'string' && /^\d+$/.test(val.trim())) return Number(val.trim());
+  return null;
+};
+
 export default function AnimeDetailScreen({ route, navigation }) {
   const insets = useSafeAreaInsets();
   const { showAlert } = useAlert();
@@ -589,12 +595,12 @@ export default function AnimeDetailScreen({ route, navigation }) {
       relatedMoviesOvas?.find(m => m && (String(m._id) === String(activeMongoId) || String(m.anilist_id) === String(activeMongoId))) ||
       null;
 
-    const anilistId = matchedSeasonObj?.anilist_id 
-      || matchedSeasonObj?.node?.id 
-      || (typeof activeMongoId === 'number' ? activeMongoId : (parseInt(activeMongoId, 10) || null))
-      || anime?.anilist_id 
-      || passedAnime?.anilist_id 
-      || (typeof initialId === 'number' ? initialId : parseInt(initialId, 10));
+    const anilistId = toPureAniListId(matchedSeasonObj?.anilist_id)
+      || toPureAniListId(matchedSeasonObj?.node?.id)
+      || toPureAniListId(activeMongoId)
+      || toPureAniListId(anime?.anilist_id)
+      || toPureAniListId(passedAnime?.anilist_id)
+      || toPureAniListId(initialId);
 
     const cached = seasonCacheRef.current[activeMongoId];
     if (cached) {
@@ -864,7 +870,7 @@ export default function AnimeDetailScreen({ route, navigation }) {
           is_final: isFinal
         };
 
-        const activeSeasonAniListId = currentSeason?.anilist_id || currentSeason?.node?.id || currentSeason?.id || (typeof initialId === 'number' ? initialId : parseInt(initialId, 10)) || null;
+        const activeSeasonAniListId = toPureAniListId(currentSeason?.anilist_id) || toPureAniListId(currentSeason?.node?.id) || toPureAniListId(currentSeason?.id) || toPureAniListId(currentAnimeData?.anilist_id) || toPureAniListId(initialId) || null;
         const metaSearchTitle = currentSeason?.title_english || currentSeason?.title_romaji || currentSeason?.title || currentAnimeData?.title_english || currentAnimeData?.title_romaji || targetTitle || '';
 
         // AniList / Kitsu bölüm başlıklarını ve yüksek kaliteli kapak fotoğraflarını sezona özel olarak çek
@@ -1116,7 +1122,7 @@ export default function AnimeDetailScreen({ route, navigation }) {
 
     if (selectedSeasonObj) {
       const seasonMedia = selectedSeasonObj.node ? formatAniListMedia(selectedSeasonObj.node) : null;
-      const targetAniId = selectedSeasonObj.anilist_id || selectedSeasonObj.node?.id || (typeof selectedSeasonObj._id === 'number' ? selectedSeasonObj._id : parseInt(selectedSeasonObj._id, 10)) || null;
+      const targetAniId = toPureAniListId(selectedSeasonObj.anilist_id) || toPureAniListId(selectedSeasonObj.node?.id) || toPureAniListId(selectedSeasonObj._id) || null;
 
       const optimisticSeasonData = {
         _id: selectedSeasonObj._id || seasonId,
@@ -1366,7 +1372,7 @@ export default function AnimeDetailScreen({ route, navigation }) {
     if (!item) return;
     const activeSeasonObj = (seasons && seasons.find(s => s && (String(s._id) === String(activeMongoId) || String(s.anilist_id) === String(activeMongoId)))) ||
                             (relatedMoviesOvas && relatedMoviesOvas.find(m => m && (String(m._id) === String(activeMongoId) || String(m.anilist_id) === String(activeMongoId)))) || null;
-    const activeAniListId = activeSeasonObj?.anilist_id || activeSeasonObj?.node?.id || anime?.anilist_id || (typeof activeMongoId === 'number' ? activeMongoId : (parseInt(activeMongoId, 10) || null));
+    const activeAniListId = toPureAniListId(activeSeasonObj?.anilist_id) || toPureAniListId(activeSeasonObj?.node?.id) || toPureAniListId(anime?.anilist_id) || toPureAniListId(passedAnime?.anilist_id) || toPureAniListId(activeMongoId) || null;
     const activeTitle = activeSeasonObj?.title || activeSeasonObj?.label || mainTitleEn;
 
     if (user) {
