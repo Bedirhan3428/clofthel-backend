@@ -30,8 +30,6 @@ import IntroOverlay from '../components/IntroOverlay';
 import { scraperInjectedJs } from '../modules/ScraperScript';
 import { shouldBlockNetworkRequest } from '../modules/ResourceFilter';
 import * as ScreenOrientation from 'expo-screen-orientation';
-import { UltraClarityView, hasNativeUltraClarityView } from '../../modules/ultra-clarity/src';
-import { get2KModelStatus, download2KModel } from '../services/aiUpscaleModelService';
 import { getQualitySettings, saveQualitySettings } from '../utils/qualitySettings';
 import { getPlayerPreferences, DEFAULT_PREFERENCES } from '../utils/preferences';
 import { useAlert } from '../context/AlertContext';
@@ -165,27 +163,9 @@ export default function WatchScreen({ route, navigation }) {
 
   const [showIntro, setShowIntro] = useState(() => !IS_WEB && Boolean(initialVideoUrl));
   const introReleasedRef = useRef(IS_WEB || !initialVideoUrl);
-  const nativePlayerRef = useRef(null);
-  const [ai2kStatus, setAi2kStatus] = useState({
-    isDownloaded: false,
-    tflitePath: null,
-    shaderPath: null,
-    backend: 'NPU/GPU 2K',
-  });
-  const [ai2kDownloading, setAi2kDownloading] = useState(false);
-  const [ai2kProgress, setAi2kProgress] = useState(0);
-  const [nativePlaying, setNativePlaying] = useState(true);
-  const [nativeHudVisible, setNativeHudVisible] = useState(false);
-
-  useEffect(() => {
-    get2KModelStatus().then(setAi2kStatus).catch(() => {});
-  }, []);
 
   const handleIntroReleaseMain = () => {
     introReleasedRef.current = true;
-    if (!IS_WEB && nativePlayerRef.current) {
-      nativePlayerRef.current.play?.();
-    }
     if (!IS_WEB && webViewRef.current) {
       webViewRef.current.injectJavaScript('if (window.releaseIntroHold) { window.releaseIntroHold(); } true;');
     }
@@ -1219,15 +1199,6 @@ export default function WatchScreen({ route, navigation }) {
     }
   };
 
-  const useNative2KPlayer = Boolean(
-    !IS_WEB &&
-      clarityMode === '2k-ai' &&
-      hasNativeUltraClarityView() &&
-      ai2kStatus.isDownloaded &&
-      currentVideoUrl &&
-      !String(currentVideoUrl).includes('/api/watch/')
-  );
-
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor="#000" hidden={isFullscreen} />
@@ -1235,104 +1206,7 @@ export default function WatchScreen({ route, navigation }) {
       <SafeAreaView style={styles.playerWrapper} edges={isFullscreen ? [] : ['top', 'left', 'right']}>
         {/* Video Player Box */}
         <View style={[styles.videoPlayerBox, isFullscreen && styles.videoPlayerBoxFullscreen]}>
-          {useNative2KPlayer ? (
-            <View style={{ flex: 1, backgroundColor: '#000' }}>
-              <UltraClarityView
-                ref={nativePlayerRef}
-                url={currentVideoUrl}
-                isEnhancementActive={true}
-                modelPath={ai2kStatus.tflitePath}
-                shaderPath={ai2kStatus.shaderPath}
-                playbackSpeed={selectedSpeed}
-                aspectMode={playerPrefs?.defaultAspectMode || 'contain'}
-                startAt={currentVideoTimeRef.current || currentStartAt || 0}
-                style={styles.videoPlayer}
-                onProgress={(e) => {
-                  const { currentTime, duration } = e.nativeEvent || {};
-                  if (typeof currentTime === 'number') currentVideoTimeRef.current = currentTime;
-                  if (typeof duration === 'number' && duration > 0) currentVideoDurationRef.current = duration;
-                }}
-                onStatusChange={(e) => {
-                  const st = e.nativeEvent || {};
-                  if (typeof st.isPlaying === 'boolean') setNativePlaying(st.isPlaying);
-                  if (showIntro && st.isPlaying) {
-                    nativePlayerRef.current?.pause?.();
-                  }
-                }}
-              />
-              {!showIntro && (
-                <TouchableWithoutFeedback onPress={() => setNativeHudVisible((v) => !v)}>
-                  <View style={StyleSheet.absoluteFill}>
-                    {nativeHudVisible && (
-                      <View style={styles.native2kHud}>
-                        <View style={styles.native2kTopBar}>
-                          <View style={styles.native2kBadge}>
-                            <Text style={styles.native2kBadgeText}>2K AI</Text>
-                          </View>
-                          <TouchableOpacity
-                            style={styles.native2kIconBtn}
-                            onPress={() => {
-                              setSettingsTab('main');
-                              setIsSettingsOpen(true);
-                            }}
-                          >
-                            <Ionicons name="settings-outline" size={20} color="#FFF" />
-                          </TouchableOpacity>
-                        </View>
-                        <View style={styles.native2kCenterControls}>
-                          <TouchableOpacity
-                            style={styles.native2kSeekBtn}
-                            onPress={() =>
-                              nativePlayerRef.current?.seekTo?.(
-                                Math.max(0, (currentVideoTimeRef.current - (playerPrefs?.skipInterval || 10)) * 1000)
-                              )
-                            }
-                          >
-                            <Ionicons name="play-back" size={22} color="#FFF" />
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={styles.native2kPlayBtn}
-                            onPress={() => {
-                              if (nativePlaying) nativePlayerRef.current?.pause?.();
-                              else nativePlayerRef.current?.play?.();
-                            }}
-                          >
-                            <Ionicons name={nativePlaying ? 'pause' : 'play'} size={26} color="#0A0A0C" />
-                          </TouchableOpacity>
-                          <TouchableOpacity
-                            style={styles.native2kSeekBtn}
-                            onPress={() =>
-                              nativePlayerRef.current?.seekTo?.(
-                                (currentVideoTimeRef.current + (playerPrefs?.skipInterval || 10)) * 1000
-                              )
-                            }
-                          >
-                            <Ionicons name="play-forward" size={22} color="#FFF" />
-                          </TouchableOpacity>
-                        </View>
-                        <View style={styles.native2kBottomBar}>
-                          <TouchableOpacity
-                            style={styles.native2kIconBtn}
-                            onPress={async () => {
-                              const nextFS = !isFullscreen;
-                              setIsFullscreen(nextFS);
-                              if (nextFS) {
-                                await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE);
-                              } else {
-                                await ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP);
-                              }
-                            }}
-                          >
-                            <Ionicons name={isFullscreen ? 'contract-outline' : 'expand-outline'} size={20} color="#FFF" />
-                          </TouchableOpacity>
-                        </View>
-                      </View>
-                    )}
-                  </View>
-                </TouchableWithoutFeedback>
-              )}
-            </View>
-          ) : playerPrefs ? (
+          {playerPrefs ? (
             IS_WEB ? (
               <WebVideoPlayer
                 videoUrl={currentVideoUrl}
@@ -1679,7 +1553,6 @@ export default function WatchScreen({ route, navigation }) {
                     {clarityMode === 'performance' && 'Performans'}
                     {clarityMode === 'balanced' && 'Dengeli'}
                     {clarityMode === 'ai-native' && 'AI Native'}
-                    {clarityMode === '2k-ai' && '2K AI'}
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity 
@@ -1777,37 +1650,14 @@ export default function WatchScreen({ route, navigation }) {
                   { label: 'Performans (Düşük Güç)', value: 'performance' },
                   { label: 'Dengeli (Önerilen)', value: 'balanced' },
                   { label: 'AI Native (Maksimum)', value: 'ai-native' },
-                  {
-                    label: ai2kDownloading
-                      ? `2K AI İndiriliyor (%${ai2kProgress})`
-                      : ai2kStatus.isDownloaded
-                        ? '2K AI (NPU/GPU)'
-                        : '2K AI (Model İndir · 2.5 MB)',
-                    value: '2k-ai',
-                  },
                 ].map((mode) => (
                   <TouchableOpacity
                     key={mode.value}
                     style={[styles.sheetOption, clarityMode === mode.value && styles.sheetOptionActive]}
-                    disabled={ai2kDownloading}
-                    onPress={async () => {
-                      if (mode.value === '2k-ai' && !ai2kStatus.isDownloaded) {
-                        setAi2kDownloading(true);
-                        setAi2kProgress(0);
-                        const res = await download2KModel((pct) => setAi2kProgress(pct));
-                        setAi2kDownloading(false);
-                        if (!res.success) {
-                          showAlert('İndirme Hatası', res.error || '2K modeli indirilemedi.');
-                          return;
-                        }
-                        const st = await get2KModelStatus();
-                        setAi2kStatus(st);
-                      }
+                    onPress={() => {
                       setClarityMode(mode.value);
-                      if (mode.value !== '2k-ai') {
-                        sendControlCommand('setClarityMode', mode.value);
-                        sendControlCommand('playVideo', null);
-                      }
+                      sendControlCommand('setClarityMode', mode.value);
+                      sendControlCommand('playVideo', null);
                       setIsSettingsOpen(false);
                     }}
                   >
@@ -3824,65 +3674,6 @@ const styles = StyleSheet.create({
   videoPlayer: {
     width: '100%',
     height: '100%',
-  },
-  native2kHud: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.42)',
-    justifyContent: 'space-between',
-    padding: 14,
-  },
-  native2kTopBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: 10,
-  },
-  native2kBadge: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: 'rgba(244, 63, 94, 0.88)',
-  },
-  native2kBadgeText: {
-    color: '#FFF',
-    fontSize: 11,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-  },
-  native2kCenterControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 32,
-  },
-  native2kPlayBtn: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: '#F5F5F7',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  native2kSeekBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  native2kBottomBar: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-  },
-  native2kIconBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   videoBackButton: {
     position: 'absolute',

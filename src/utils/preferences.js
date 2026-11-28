@@ -16,11 +16,19 @@ export const DEFAULT_PREFERENCES = {
   fansubPriority: ['TRanimeizle', 'seicode', 'BabaPro Fansub'],
 };
 
+function normalizePreferences(raw) {
+  const merged = { ...DEFAULT_PREFERENCES, ...(raw || {}) };
+  if (merged.clarityMode === '2k-ai') {
+    merged.clarityMode = 'ai-native';
+  }
+  return merged;
+}
+
 export const getPlayerPreferences = async () => {
   try {
     const value = await AsyncStorage.getItem(PREFERENCES_KEY);
     if (value !== null) {
-      return { ...DEFAULT_PREFERENCES, ...JSON.parse(value) };
+      return normalizePreferences(JSON.parse(value));
     }
   } catch (error) {
     console.warn('Error reading player preferences:', error);
@@ -30,7 +38,7 @@ export const getPlayerPreferences = async () => {
 
 export const savePlayerPreferences = async (preferences, { syncServer = true } = {}) => {
   try {
-    const merged = { ...DEFAULT_PREFERENCES, ...preferences };
+    const merged = normalizePreferences(preferences);
     await AsyncStorage.setItem(PREFERENCES_KEY, JSON.stringify(merged));
     if (syncServer) {
       savePlayerPreferencesApi(merged).catch(() => {});
@@ -52,7 +60,7 @@ export const syncPlayerPreferencesFromServer = async () => {
     ]);
 
     if (serverPrefs && typeof serverPrefs === 'object') {
-      const merged = { ...DEFAULT_PREFERENCES, ...serverPrefs };
+      const merged = normalizePreferences(serverPrefs);
       await AsyncStorage.setItem(PREFERENCES_KEY, JSON.stringify(merged));
       return merged;
     }

@@ -13,7 +13,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { COLORS, SPACING, FONT_WEIGHTS, BORDER_RADIUS } from '../constants/theme';
 import { getPlayerPreferences, savePlayerPreferences, DEFAULT_PREFERENCES } from '../utils/preferences';
-import { get2KModelStatus, download2KModel, delete2KModel } from '../services/aiUpscaleModelService';
 
 const SKIP_INTERVAL_OPTIONS = [5, 10, 15, 30, 85];
 const SPEED_OPTIONS = [0.5, 1.0, 1.25, 1.5, 2.0, 3.0];
@@ -31,7 +30,6 @@ const CLARITY_OPTIONS = [
   { label: 'Performans', value: 'performance' },
   { label: 'Dengeli', value: 'balanced' },
   { label: 'AI Native', value: 'ai-native' },
-  { label: '2K AI', value: '2k-ai' },
 ];
 const AVAILABLE_FANSUBS = [
   'TRanimeizle',
@@ -49,38 +47,13 @@ const AVAILABLE_FANSUBS = [
 export default function PlayerSettingsScreen({ navigation }) {
   const [preferences, setPreferences] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [ai2kStatus, setAi2kStatus] = useState({ isDownloaded: false, sizeLabel: '2.5 MB', backend: 'NPU/GPU 2K' });
-  const [ai2kDownloading, setAi2kDownloading] = useState(false);
-  const [ai2kProgress, setAi2kProgress] = useState(0);
 
   useEffect(() => {
     getPlayerPreferences().then((prefs) => {
       setPreferences(prefs);
       setLoading(false);
     });
-    get2KModelStatus().then(setAi2kStatus).catch(() => {});
   }, []);
-
-  const handleDownload2KModel = async () => {
-    if (ai2kDownloading) return;
-    setAi2kDownloading(true);
-    setAi2kProgress(0);
-    const res = await download2KModel((pct) => setAi2kProgress(pct));
-    setAi2kDownloading(false);
-    if (res.success) {
-      const st = await get2KModelStatus();
-      setAi2kStatus(st);
-    }
-  };
-
-  const handleDelete2KModel = async () => {
-    await delete2KModel();
-    const st = await get2KModelStatus();
-    setAi2kStatus(st);
-    if (preferences?.clarityMode === '2k-ai') {
-      updatePreference('clarityMode', 'off');
-    }
-  };
 
   const updatePreference = async (key, value) => {
     if (!preferences) return;
@@ -277,43 +250,6 @@ export default function PlayerSettingsScreen({ navigation }) {
                 );
               })}
             </View>
-            {preferences.clarityMode === '2k-ai' && (
-              <View style={styles.modelActionRow}>
-                {ai2kStatus.isDownloaded ? (
-                  <>
-                    <View style={styles.modelReadyWrap}>
-                      <Ionicons name="hardware-chip-outline" size={15} color={COLORS.success} />
-                      <Text style={styles.modelReadyText} numberOfLines={1}>
-                        {ai2kStatus.backend} · {ai2kStatus.sizeLabel}
-                      </Text>
-                    </View>
-                    <TouchableOpacity
-                      style={styles.modelDeleteBtn}
-                      activeOpacity={0.75}
-                      onPress={handleDelete2KModel}
-                    >
-                      <Ionicons name="trash-outline" size={15} color={COLORS.textMuted} />
-                    </TouchableOpacity>
-                  </>
-                ) : (
-                  <TouchableOpacity
-                    style={styles.modelDownloadBtn}
-                    activeOpacity={0.85}
-                    disabled={ai2kDownloading}
-                    onPress={handleDownload2KModel}
-                  >
-                    {ai2kDownloading ? (
-                      <Text style={styles.modelDownloadText}>İndiriliyor... %{ai2kProgress}</Text>
-                    ) : (
-                      <>
-                        <Ionicons name="cloud-download-outline" size={15} color={COLORS.bgPrimary} />
-                        <Text style={styles.modelDownloadText}>2K Modeli İndir ({ai2kStatus.sizeLabel})</Text>
-                      </>
-                    )}
-                  </TouchableOpacity>
-                )}
-              </View>
-            )}
           </View>
         </View>
 
