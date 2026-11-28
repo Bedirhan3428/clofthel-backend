@@ -38,12 +38,17 @@ interface Comment {
   isMine?: boolean;
 }
 
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.9.0';
 
 const PATCH_NOTES = [
   {
-    version: 'v1.8.0',
+    version: 'v1.9.0',
     date: 'Güncel Sürüm',
+    text: 'Cihazın NPU ve GPU birimini kullanan gerçek 2K AI yükseltici (isteğe bağlı 2.5 MB model indirme), yeni brush logo ve webden doğrudan uygulamada anime açma desteği.',
+  },
+  {
+    version: 'v1.8.0',
+    date: 'Önceki Sürüm',
     text: 'Yeni Obsidian Minimal arayüz, İzlemeye Devam Et ve ayarlar için tam sunucu senkronizasyonu, 4 adımlı yeni kayıt akışı, anlık bildirimler ve uzaktan OTA güncelleme desteği.',
   },
   {

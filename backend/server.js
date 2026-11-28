@@ -127,10 +127,10 @@ app.get('/api/health', (req, res) => {
 app.get('/api/version', (req, res) => {
   res.json({
     success: true,
-    latestVersion: process.env.APP_LATEST_VERSION || '1.8.0',
+    latestVersion: process.env.APP_LATEST_VERSION || '1.9.0',
     minRequiredVersion: process.env.APP_MIN_VERSION || '1.7.0',
     updateUrl: process.env.APP_UPDATE_URL || 'https://clofthel.com.tr/download',
-    releaseNotes: process.env.APP_RELEASE_NOTES || 'Yeni arayüz, sunucu senkronizasyonu, bildirimler ve uzaktan OTA güncelleme desteği eklendi.',
+    releaseNotes: process.env.APP_RELEASE_NOTES || 'Gerçek 2K AI (NPU/GPU) yükseltici, yeni brush logo ve web deep-link desteği eklendi.',
     forceUpdate: process.env.APP_FORCE_UPDATE === 'true'
   });
 });

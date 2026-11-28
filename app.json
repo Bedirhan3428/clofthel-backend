@@ -3,8 +3,8 @@
     "name": "Clofthel",
     "slug": "Clofthel",
     "scheme": "clofthel",
-    "version": "1.8.0",
-    "runtimeVersion": "1.8.0",
+    "version": "1.9.0",
+    "runtimeVersion": "1.9.0",
     "updates": {
       "enabled": true,
       "url": "https://u.expo.dev/1c13f0a8-cbb7-4043-8b30-9fb85e3fbfcf",
@@ -34,7 +34,7 @@
       "edgeToEdgeEnabled": true,
       "package": "com.bedirhan.clofthel",
       "googleServicesFile": "./google-services.json",
-      "versionCode": 180
+      "versionCode": 190
     },
     "web": {
       "favicon": "./assets/favicon.png"

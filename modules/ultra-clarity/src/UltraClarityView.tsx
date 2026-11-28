@@ -5,16 +5,36 @@ import { View } from 'react-native';
 export type UltraClarityViewProps = {
   url?: string;
   isEnhancementActive?: boolean;
+  modelPath?: string | null;
+  shaderPath?: string | null;
+  playbackSpeed?: number;
+  aspectMode?: 'contain' | 'cover';
+  startAt?: number;
   style?: any;
-  onProgress?: (event: { nativeEvent: { currentTime: number, duration: number, bufferedPosition: number } }) => void;
-  onStatusChange?: (event: { nativeEvent: { isPlaying?: boolean, isBuffering?: boolean, isEnded?: boolean } }) => void;
+  onProgress?: (event: {
+    nativeEvent: { currentTime: number; duration: number; bufferedPosition: number };
+  }) => void;
+  onStatusChange?: (event: {
+    nativeEvent: {
+      isPlaying?: boolean;
+      isBuffering?: boolean;
+      isEnded?: boolean;
+      isReady?: boolean;
+      backend?: string;
+      is2KActive?: boolean;
+    };
+  }) => void;
 };
 
 let NativeView: React.ComponentType<UltraClarityViewProps & { ref?: any }> | null = null;
 try {
   NativeView = requireNativeViewManager('UltraClarity');
-} catch (e) {
-  console.warn('[UltraClarityView] Native view manager not available in current runtime (e.g. Expo Go). Using fallback.');
+} catch {
+  NativeView = null;
+}
+
+export function hasNativeUltraClarityView(): boolean {
+  return Boolean(NativeView);
 }
 
 export default React.forwardRef((props: UltraClarityViewProps, ref) => {
@@ -35,7 +55,7 @@ export default React.forwardRef((props: UltraClarityViewProps, ref) => {
       if (nativeRef.current && nativeRef.current.seekTo) {
         await nativeRef.current.seekTo(positionMs);
       }
-    }
+    },
   }));
 
   if (!NativeView) {

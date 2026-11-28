@@ -23,6 +23,7 @@ import { checkAndFetchOtaUpdate, applyDownloadedOtaUpdate, getOtaMeta } from '..
 import { AuthContext } from '../context/AuthContext';
 import { useAlert } from '../context/AlertContext';
 import { getPlayerPreferences, savePlayerPreferences, DEFAULT_PREFERENCES } from '../utils/preferences';
+import { get2KModelStatus, download2KModel, delete2KModel } from '../services/aiUpscaleModelService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const POLICY_DATA = {
@@ -127,6 +128,7 @@ const CLARITY_OPTIONS = [
   { label: 'Performans', value: 'performance' },
   { label: 'Dengeli', value: 'balanced' },
   { label: 'AI Native', value: 'ai-native' },
+  { label: '2K AI', value: '2k-ai' },
 ];
 const AVAILABLE_FANSUBS = [
   'TRanimeizle',
@@ -152,13 +154,42 @@ export default function SettingsScreen({ navigation }) {
   const [isClearingCache, setIsClearingCache] = useState(false);
   const [avatarError, setAvatarError] = useState(false);
   const [selectedPolicyKey, setSelectedPolicyKey] = useState(null);
+  const [ai2kStatus, setAi2kStatus] = useState({ isDownloaded: false, sizeLabel: '2.5 MB', backend: 'NPU/GPU 2K' });
+  const [ai2kDownloading, setAi2kDownloading] = useState(false);
+  const [ai2kProgress, setAi2kProgress] = useState(0);
 
   useEffect(() => {
     getPlayerPreferences()
       .then((prefs) => setPreferences(prefs))
       .catch(() => {})
       .finally(() => setLoadingPrefs(false));
+    get2KModelStatus()
+      .then((st) => setAi2kStatus(st))
+      .catch(() => {});
   }, []);
+
+  const handleDownload2KModel = async () => {
+    if (ai2kDownloading) return;
+    setAi2kDownloading(true);
+    setAi2kProgress(0);
+    const res = await download2KModel((pct) => setAi2kProgress(pct));
+    setAi2kDownloading(false);
+    if (res.success) {
+      const st = await get2KModelStatus();
+      setAi2kStatus(st);
+    } else {
+      showAlert('İndirme Hatası', res.error || '2K modeli indirilemedi.');
+    }
+  };
+
+  const handleDelete2KModel = async () => {
+    await delete2KModel();
+    const st = await get2KModelStatus();
+    setAi2kStatus(st);
+    if (preferences.clarityMode === '2k-ai') {
+      updatePreference('clarityMode', 'off');
+    }
+  };
 
   useEffect(() => {
     const onBackPress = () => {
@@ -636,6 +667,44 @@ export default function SettingsScreen({ navigation }) {
                         );
                       })}
                     </View>
+
+                    {preferences.clarityMode === '2k-ai' && (
+                      <View style={styles.modelActionRow}>
+                        {ai2kStatus.isDownloaded ? (
+                          <>
+                            <View style={styles.modelReadyWrap}>
+                              <Ionicons name="hardware-chip-outline" size={15} color={COLORS.success} />
+                              <Text style={styles.modelReadyText} numberOfLines={1}>
+                                {ai2kStatus.backend} · {ai2kStatus.sizeLabel}
+                              </Text>
+                            </View>
+                            <TouchableOpacity
+                              style={styles.modelDeleteBtn}
+                              activeOpacity={0.75}
+                              onPress={handleDelete2KModel}
+                            >
+                              <Ionicons name="trash-outline" size={15} color={COLORS.textMuted} />
+                            </TouchableOpacity>
+                          </>
+                        ) : (
+                          <TouchableOpacity
+                            style={styles.modelDownloadBtn}
+                            activeOpacity={0.85}
+                            disabled={ai2kDownloading}
+                            onPress={handleDownload2KModel}
+                          >
+                            {ai2kDownloading ? (
+                              <Text style={styles.modelDownloadText}>İndiriliyor... %{ai2kProgress}</Text>
+                            ) : (
+                              <>
+                                <Ionicons name="cloud-download-outline" size={15} color={COLORS.bgPrimary} />
+                                <Text style={styles.modelDownloadText}>2K Modeli İndir ({ai2kStatus.sizeLabel})</Text>
+                              </>
+                            )}
+                          </TouchableOpacity>
+                        )}
+                      </View>
+                    )}
                   </View>
                 </View>
 
@@ -999,6 +1068,55 @@ const styles = StyleSheet.create({
     color: COLORS.accentLight,
     fontSize: 12.5,
     fontWeight: FONT_WEIGHTS.semibold,
+  },
+  modelActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 6,
+    gap: 10,
+  },
+  modelReadyWrap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: BORDER_RADIUS.md,
+    backgroundColor: COLORS.bgCard,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  modelReadyText: {
+    color: COLORS.textPrimary,
+    fontSize: 12,
+    fontWeight: FONT_WEIGHTS.medium,
+  },
+  modelDeleteBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: BORDER_RADIUS.md,
+    backgroundColor: COLORS.bgCard,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modelDownloadBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingVertical: 10,
+    borderRadius: BORDER_RADIUS.md,
+    backgroundColor: COLORS.textPrimary,
+  },
+  modelDownloadText: {
+    color: COLORS.bgPrimary,
+    fontSize: 12.5,
+    fontWeight: FONT_WEIGHTS.bold,
   },
 
   // ── Account Card ──────────────────────────────

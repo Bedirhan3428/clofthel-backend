@@ -4,13 +4,16 @@ plugins {
 }
 
 group = 'expo.modules.ultraclarity'
-version = '0.1.0'
+version = '0.2.0'
 
 android {
   namespace "expo.modules.ultraclarity"
   defaultConfig {
-    versionCode 1
-    versionName "0.1.0"
+    versionCode 2
+    versionName "0.2.0"
+  }
+  aaptOptions {
+    noCompress "tflite"
   }
   lintOptions {
     abortOnError false
@@ -18,7 +21,13 @@ android {
 }
 
 dependencies {
-  implementation "androidx.media3:media3-exoplayer:1.2.0"
-  implementation "androidx.media3:media3-ui:1.2.0"
-  implementation "androidx.media3:media3-effect:1.2.0"
+  implementation "androidx.media3:media3-exoplayer:1.4.1"
+  implementation "androidx.media3:media3-exoplayer-hls:1.4.1"
+  implementation "androidx.media3:media3-ui:1.4.1"
+  implementation "androidx.media3:media3-effect:1.4.1"
+
+  // On-device NPU (NNAPI) & GPU Super-Resolution Runtime (models downloaded on-demand, NOT bundled)
+  implementation "org.tensorflow:tensorflow-lite:2.16.1"
+  implementation "org.tensorflow:tensorflow-lite-gpu:2.16.1"
+  implementation "org.tensorflow:tensorflow-lite-gpu-api:2.16.1"
 }
