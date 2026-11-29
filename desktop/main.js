@@ -219,13 +219,31 @@ function startStaticServer() {
       }
     });
 
-    server.on('error', reject);
-    server.listen(0, '127.0.0.1', () => {
+    const FIXED_PORTS = [45821, 45822, 45823, 0];
+    let portIdx = 0;
+
+    const tryListen = () => {
+      const port = FIXED_PORTS[portIdx] ?? 0;
+      server.listen(port, '127.0.0.1');
+    };
+
+    server.on('error', (err) => {
+      if (err && err.code === 'EADDRINUSE' && portIdx < FIXED_PORTS.length - 1) {
+        portIdx++;
+        tryListen();
+      } else {
+        reject(err);
+      }
+    });
+
+    server.on('listening', () => {
       const addr = server.address();
       staticServer = server;
       currentLocalOrigin = `http://127.0.0.1:${addr.port}`;
       resolve(currentLocalOrigin);
     });
+
+    tryListen();
   });
 }
 
