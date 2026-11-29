@@ -66,3 +66,9 @@ backend/find_*.js
 scratch/
 scratch_*
 
+
+# Electron Desktop build artifacts
+desktop/node_modules/
+desktop/web-dist/
+desktop/release/
+desktop/mobileResolver.cjs

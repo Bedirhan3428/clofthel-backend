@@ -1,5 +1,5 @@
 import React from 'react';
-import { Linking } from 'react-native';
+import { Linking, Platform, useWindowDimensions } from 'react-native';
 import { NavigationContainer, DefaultTheme } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -43,8 +43,35 @@ const ClofthelTheme = {
   },
 };
 
-export default function App() {
+function NativeNotificationListener({ navRef }) {
   const lastNotificationResponse = Notifications.useLastNotificationResponse();
+
+  React.useEffect(() => {
+    if (
+      lastNotificationResponse &&
+      lastNotificationResponse.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER
+    ) {
+      const data = lastNotificationResponse.notification.request.content.data || {};
+      setTimeout(() => {
+        if (!navRef.current) return;
+        if (data.animeId) {
+          navRef.current.navigate('AnimeDetail', { anime: { _id: data.animeId } });
+        } else if (data.screen === 'Notifications') {
+          navRef.current.navigate('Notifications');
+        }
+      }, 600);
+    }
+  }, [lastNotificationResponse, navRef]);
+
+  return null;
+}
+
+export default function App() {
+  const { width: winWidth } = useWindowDimensions();
+  const isDesktopWeb = Platform.OS === 'web' && winWidth >= 900;
+  const centeredDesktopScreen = isDesktopWeb
+    ? { contentStyle: { backgroundColor: COLORS.bgPrimary, maxWidth: 960, width: '100%', alignSelf: 'center' } }
+    : undefined;
 
   const handleDeepLinkUrl = React.useCallback((url) => {
     if (!url || typeof url !== 'string') return;
@@ -83,27 +110,11 @@ export default function App() {
     };
   }, [handleDeepLinkUrl]);
 
-  React.useEffect(() => {
-    if (
-      lastNotificationResponse &&
-      lastNotificationResponse.actionIdentifier === Notifications.DEFAULT_ACTION_IDENTIFIER
-    ) {
-      const data = lastNotificationResponse.notification.request.content.data || {};
-      setTimeout(() => {
-        if (!navigationRef.current) return;
-        if (data.animeId) {
-          navigationRef.current.navigate('AnimeDetail', { anime: { _id: data.animeId } });
-        } else if (data.screen === 'Notifications') {
-          navigationRef.current.navigate('Notifications');
-        }
-      }, 600);
-    }
-  }, [lastNotificationResponse]);
-
   return (
     <AlertProvider>
       <AuthProvider>
         <LegalGuard>
+          {Platform.OS !== 'web' && <NativeNotificationListener navRef={navigationRef} />}
           <SafeAreaProvider>
           <NavigationContainer ref={navigationRef} theme={ClofthelTheme}>
           <Stack.Navigator
@@ -119,15 +130,15 @@ export default function App() {
             <Stack.Screen name="Genre" component={GenreScreen} />
             <Stack.Screen name="Resolve" component={ResolveScreen} />
             <Stack.Screen name="Watch" component={WatchScreen} />
-            <Stack.Screen name="Login" component={LoginScreen} />
-            <Stack.Screen name="Register" component={RegisterScreen} />
-            <Stack.Screen name="Verification" component={VerificationScreen} />
-            <Stack.Screen name="Profile" component={ProfileScreen} />
-            <Stack.Screen name="AiRecommendation" component={AiRecommendationScreen} />
-            <Stack.Screen name="AccountSettings" component={AccountSettingsScreen} />
-            <Stack.Screen name="PlayerSettings" component={PlayerSettingsScreen} />
-            <Stack.Screen name="Settings" component={SettingsScreen} />
-            <Stack.Screen name="Notifications" component={NotificationsScreen} />
+            <Stack.Screen name="Login" component={LoginScreen} options={centeredDesktopScreen} />
+            <Stack.Screen name="Register" component={RegisterScreen} options={centeredDesktopScreen} />
+            <Stack.Screen name="Verification" component={VerificationScreen} options={centeredDesktopScreen} />
+            <Stack.Screen name="Profile" component={ProfileScreen} options={centeredDesktopScreen} />
+            <Stack.Screen name="AiRecommendation" component={AiRecommendationScreen} options={centeredDesktopScreen} />
+            <Stack.Screen name="AccountSettings" component={AccountSettingsScreen} options={centeredDesktopScreen} />
+            <Stack.Screen name="PlayerSettings" component={PlayerSettingsScreen} options={centeredDesktopScreen} />
+            <Stack.Screen name="Settings" component={SettingsScreen} options={centeredDesktopScreen} />
+            <Stack.Screen name="Notifications" component={NotificationsScreen} options={centeredDesktopScreen} />
           </Stack.Navigator>
         </NavigationContainer>
       </SafeAreaProvider>

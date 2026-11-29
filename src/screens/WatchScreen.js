@@ -9,6 +9,7 @@ import {
   ActivityIndicator,
   TouchableOpacity,
   Dimensions,
+  useWindowDimensions,
   StatusBar,
   Animated,
   ScrollView,
@@ -131,6 +132,11 @@ const resolveAniListMedia = async ({ anilistId, animeId, animeTitle, episodeTitl
 };
 
 export default function WatchScreen({ route, navigation }) {
+  const { width: winWidth, height: winHeight } = useWindowDimensions();
+  const isDesktopWeb = IS_WEB && winWidth >= 900;
+  const dynamicPlayerHeight = isDesktopWeb
+    ? Math.min(Math.round((winWidth * 9) / 16), Math.round(winHeight * 0.64))
+    : Math.round((winWidth * 9) / 16);
   const { 
     animeId, 
     episodeNumber: initialEpisodeNumber, 
@@ -537,13 +543,13 @@ export default function WatchScreen({ route, navigation }) {
         toValue: 0,
         tension: 65,
         friction: 10,
-        useNativeDriver: true,
+        useNativeDriver: !IS_WEB,
       }).start();
     } else {
       Animated.timing(slideAnim, {
         toValue: 400,
         duration: 200,
-        useNativeDriver: true,
+        useNativeDriver: !IS_WEB,
       }).start();
       
       if (wasPausedBySettings.current) {
@@ -1126,6 +1132,7 @@ export default function WatchScreen({ route, navigation }) {
       }
 
       if (data.type === 'fullscreen') {
+        if (IS_WEB) return; // Desktop/Web uses native HTML5 fullscreen without unmounting player
         setIsFullscreen(data.isFullscreen);
         if (Platform.OS !== 'web') {
           try {
@@ -1206,234 +1213,319 @@ export default function WatchScreen({ route, navigation }) {
     }
   };
 
+  const renderPlayerElement = () => (
+    <>
+      {playerPrefs ? (
+        IS_WEB ? (
+          <WebVideoPlayer
+            videoUrl={currentVideoUrl}
+            onMessage={handleWebViewMessage}
+            webViewRef={webViewRef}
+            clarityMode={clarityMode}
+            startAt={currentStartAt}
+            playerPrefs={playerPrefs}
+            isFullscreen={isFullscreen}
+            aniSkipData={aniSkipData}
+            key={`web_player_${playerPrefs?.buttonSize || 'medium'}`}
+          />
+        ) : (
+          <VideoPlayerWrapper
+            videoUrl={currentVideoUrl}
+            onMessage={handleWebViewMessage}
+            webViewRef={webViewRef}
+            clarityMode={clarityMode}
+            startAt={currentStartAt}
+            playerPrefs={playerPrefs}
+            isFullscreen={isFullscreen}
+            aniSkipData={aniSkipData}
+            holdForIntro={!introReleasedRef.current}
+            key={`${currentEpisodeNumber}_${currentVideoUrl}_${playerPrefs?.buttonSize || 'medium'}`}
+          />
+        )
+      ) : (
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#000' }}>
+          <ActivityIndicator color={COLORS.accent} />
+        </View>
+      )}
+
+      <IntroOverlay
+        visible={showIntro}
+        onReleaseMain={handleIntroReleaseMain}
+        onComplete={handleIntroComplete}
+      />
+
+      {isInlineResolving && (
+        <View style={styles.inlineLoadingOverlay}>
+          <ActivityIndicator size="large" color={COLORS.accent} style={{ marginBottom: 10 }} />
+          <Text style={styles.inlineLoadingState}>Bölüm Hazırlanıyor...</Text>
+        </View>
+      )}
+
+      {!showIntro && !isDesktopWeb && (
+        <TouchableOpacity
+          style={styles.videoBackButton}
+          activeOpacity={0.7}
+          onPress={() => navigation.goBack()}
+        >
+          <Ionicons name="chevron-back" size={24} color="#FFF" />
+        </TouchableOpacity>
+      )}
+    </>
+  );
+
+  const renderEpisodesListContent = () => (
+    <>
+      {seasons && seasons.length > 1 && (() => {
+        const activeIdx = seasons.findIndex(
+          s => s && (String(s._id) === String(animeId) || String(s.anilist_id) === String(currentAnilistId))
+        );
+        const activeS = activeIdx >= 0 ? seasons[activeIdx] : seasons[0];
+        const sLabel = activeS?.label || activeS?.title_english || activeS?.title_romaji || activeS?.title || `Sezon ${activeIdx + 1}`;
+        return (
+          <TouchableOpacity
+            style={styles.seasonDropdownBtn}
+            activeOpacity={0.78}
+            onPress={() => setIsSeasonModalVisible(true)}
+          >
+            <View style={styles.seasonDropdownTag}>
+              <Text style={styles.seasonDropdownTagText}>
+                Sezon {activeIdx >= 0 ? activeIdx + 1 : 1}
+              </Text>
+            </View>
+            <Text style={styles.seasonDropdownTitle} numberOfLines={1}>
+              {sLabel}
+            </Text>
+            <View style={styles.seasonDropdownRight}>
+              <Text style={styles.seasonDropdownCount}>{seasons.length}</Text>
+              <Ionicons name="chevron-down" size={16} color={COLORS.textSecondary} />
+            </View>
+          </TouchableOpacity>
+        );
+      })()}
+
+      {episodes && episodes.length > 0 && (
+        <View style={styles.episodesSection}>
+          <View style={styles.episodesHeaderRow}>
+            <Text style={styles.sectionTitle}>Bölümler</Text>
+            <Text style={styles.episodesCountText}>
+              {currentEpisodeNumber} / {episodes.length}
+            </Text>
+          </View>
+
+          {episodes.map((ep, index) => {
+            const isActive = currentEpisodeNumber === ep.episode_number;
+            const thumbUri = ep.thumbnail || currentAnime?.bannerImage || currentAnime?.coverImage || null;
+            return (
+              <TouchableOpacity
+                key={ep._id ? String(ep._id) : (ep.episode_number ? String(ep.episode_number) : String(index))}
+                style={[styles.episodeRow, isActive && styles.episodeRowActive]}
+                activeOpacity={0.75}
+                disabled={isInlineResolving}
+                onPress={() => {
+                  if (isActive) return;
+                  handleTransitionToEpisode(ep.episode_number);
+                }}
+              >
+                <View style={styles.episodeThumbWrap}>
+                  {thumbUri ? (
+                    <Image
+                      source={{ uri: thumbUri }}
+                      style={styles.episodeThumbImg}
+                      contentFit="cover"
+                      transition={180}
+                    />
+                  ) : (
+                    <View style={styles.episodeThumbPlaceholder}>
+                      <Text style={styles.episodeThumbFallbackNum}>{ep.episode_number}</Text>
+                    </View>
+                  )}
+                  <View style={[styles.episodeNumPill, isActive && styles.episodeNumPillActive]}>
+                    <Text style={[styles.episodeNumPillText, isActive && styles.episodeNumPillTextActive]}>
+                      {ep.episode_number}
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.episodeRowInfo}>
+                  <Text
+                    style={[styles.episodeRowTitle, isActive && styles.episodeRowTitleActive]}
+                    numberOfLines={2}
+                  >
+                    {cleanEpTitle(ep.episode_title) || `${ep.episode_number}. Bölüm`}
+                  </Text>
+                  <Text style={[styles.episodeRowSub, isActive && styles.episodeRowSubActive]} numberOfLines={1}>
+                    {isActive ? 'Şu an oynatılıyor' : (ep.release_date || `${ep.episode_number}. Bölüm · HD`)}
+                  </Text>
+                </View>
+
+                <Ionicons
+                  name={isActive ? 'volume-high' : 'play-circle-outline'}
+                  size={20}
+                  color={isActive ? COLORS.accent : COLORS.textMuted}
+                />
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      )}
+    </>
+  );
+
+  const renderEpisodeHeaderAndControls = () => (
+    <>
+      <View style={styles.headerInfoContainer}>
+        <View style={styles.animeTitleRow}>
+          <Text style={styles.detailsSubTitle} numberOfLines={1}>
+            {currentAnime?.title_english || currentAnime?.title || currentAnime?.title_romaji || route.params?.animeTitle || 'Anime'}
+          </Text>
+          {currentEpisodeFansub ? (
+            <View style={styles.metaBadgeFansub}>
+              <Text style={styles.metaBadgeFansubText}>{currentEpisodeFansub}</Text>
+            </View>
+          ) : null}
+        </View>
+
+        <Text style={styles.detailsTitle} numberOfLines={2}>
+          {cleanEpTitle(currentEpisodeTitle) || `${currentEpisodeNumber}. Bölüm`}
+        </Text>
+
+        <View style={styles.metaLineRow}>
+          {(currentAnime?.rating || currentAnime?.averageScore) ? (
+            <>
+              <Ionicons name="star" size={11} color={COLORS.accent} />
+              <Text style={styles.metaScoreText}>
+                {currentAnime?.rating ? currentAnime.rating : (currentAnime.averageScore / 10).toFixed(1)}
+              </Text>
+              <Text style={styles.metaDot}>·</Text>
+            </>
+          ) : null}
+          <Text style={styles.metaLineText}>
+            {[
+              currentAnime?.format === 'MOVIE' ? 'Film' : (currentAnime?.format || 'TV'),
+              (currentAnime?.totalEpisodes || episodes.length > 0)
+                ? `${currentAnime?.totalEpisodes || episodes.length} Bölüm`
+                : null,
+            ].filter(Boolean).join(' · ')}
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.navigationWrapper}>
+        <TouchableOpacity
+          style={[styles.navButtonPrev, currentEpisodeNumber <= 1 && styles.navButtonDisabled]}
+          disabled={currentEpisodeNumber <= 1 || isInlineResolving}
+          onPress={() => handleTransitionToEpisode(currentEpisodeNumber - 1)}
+          activeOpacity={0.78}
+        >
+          <Ionicons name="play-skip-back" size={14} color={currentEpisodeNumber <= 1 ? COLORS.textMuted : COLORS.textPrimary} />
+          <Text style={[styles.navButtonPrevText, currentEpisodeNumber <= 1 && styles.navButtonTextDisabled]}>
+            Önceki
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.navButtonNext, isInlineResolving && styles.navButtonNextDisabled]}
+          disabled={isInlineResolving}
+          onPress={() => handleTransitionToEpisode(currentEpisodeNumber + 1)}
+          activeOpacity={0.85}
+        >
+          <Text style={styles.navButtonNextText}>Sonraki Bölüm</Text>
+          <Ionicons name="play-skip-forward" size={14} color={COLORS.bgPrimary} />
+        </TouchableOpacity>
+      </View>
+
+      {isDesktopWeb && (currentAnime?.description || currentAnime?.synopsis) ? (
+        <View style={styles.desktopSynopsisBox}>
+          <Text style={styles.desktopSynopsisText}>
+            {String(currentAnime.description || currentAnime.synopsis).replace(/<[^>]+>/g, '').trim()}
+          </Text>
+        </View>
+      ) : null}
+    </>
+  );
+
+  const desktopPlayerBoxHeight = Math.min(
+    Math.round(((Math.min(winWidth, 1480) - 448) * 9) / 16),
+    Math.round(winHeight * 0.66)
+  );
+
   return (
     <View style={styles.container}>
       <StatusBar barStyle="light-content" backgroundColor="#000" hidden={isFullscreen} />
       
       <SafeAreaView style={styles.playerWrapper} edges={isFullscreen ? [] : ['top', 'left', 'right']}>
-        {/* Video Player Box */}
-        <View style={[styles.videoPlayerBox, isFullscreen && styles.videoPlayerBoxFullscreen]}>
-          {playerPrefs ? (
-            IS_WEB ? (
-              <WebVideoPlayer
-                videoUrl={currentVideoUrl}
-                onMessage={handleWebViewMessage}
-                webViewRef={webViewRef}
-                clarityMode={clarityMode}
-                startAt={currentStartAt}
-                playerPrefs={playerPrefs}
-                isFullscreen={isFullscreen}
-                aniSkipData={aniSkipData}
-                key={`${currentEpisodeNumber}_${currentVideoUrl}_${playerPrefs?.buttonSize || 'medium'}`}
-              />
-            ) : (
-              <VideoPlayerWrapper
-                videoUrl={currentVideoUrl}
-                onMessage={handleWebViewMessage}
-                webViewRef={webViewRef}
-                clarityMode={clarityMode}
-                startAt={currentStartAt}
-                playerPrefs={playerPrefs}
-                isFullscreen={isFullscreen}
-                aniSkipData={aniSkipData}
-                holdForIntro={!introReleasedRef.current}
-                key={`${currentEpisodeNumber}_${currentVideoUrl}_${playerPrefs?.buttonSize || 'medium'}`}
-              />
-            )
-          ) : (
-            <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#000' }}>
-              <ActivityIndicator color={COLORS.accent} />
-            </View>
-          )}
-
-          <IntroOverlay
-            visible={showIntro}
-            onReleaseMain={handleIntroReleaseMain}
-            onComplete={handleIntroComplete}
-          />
-
-          {isInlineResolving && (
-            <View style={styles.inlineLoadingOverlay}>
-              <ActivityIndicator size="large" color={COLORS.accent} style={{ marginBottom: 10 }} />
-              <Text style={styles.inlineLoadingState}>Bölüm Hazırlanıyor...</Text>
-            </View>
-          )}
-
-          
-          {/* Overlay Back Button on Video */}
-          {!showIntro && (
-            <TouchableOpacity
-              style={styles.videoBackButton}
-              activeOpacity={0.7}
-              onPress={() => navigation.goBack()}
-            >
-              <Ionicons name="chevron-back" size={24} color="#FFF" />
-            </TouchableOpacity>
-          )}
-        </View>
-        
-        {/* Details ScrollView */}
-        {!isFullscreen && (
-          <ScrollView style={styles.detailsScrollView} contentContainerStyle={styles.detailsContent} showsVerticalScrollIndicator={false}>
-            {/* ── Clean Cinema Episode Header ─────────── */}
-            <View style={styles.headerInfoContainer}>
-              <View style={styles.animeTitleRow}>
-                <Text style={styles.detailsSubTitle} numberOfLines={1}>
-                  {currentAnime?.title_english || currentAnime?.title || currentAnime?.title_romaji || route.params?.animeTitle || 'Anime'}
-                </Text>
-                {currentEpisodeFansub ? (
-                  <View style={styles.metaBadgeFansub}>
-                    <Text style={styles.metaBadgeFansubText}>{currentEpisodeFansub}</Text>
-                  </View>
-                ) : null}
-              </View>
-
-              <Text style={styles.detailsTitle} numberOfLines={2}>
-                {cleanEpTitle(currentEpisodeTitle) || `${currentEpisodeNumber}. Bölüm`}
+        {isDesktopWeb && !isFullscreen ? (
+          <View style={styles.desktopWatchShell}>
+            <View style={styles.desktopTopBar}>
+              <TouchableOpacity
+                style={styles.desktopBackBtn}
+                activeOpacity={0.75}
+                onPress={() => navigation.goBack()}
+              >
+                <Ionicons name="chevron-back" size={20} color={COLORS.textPrimary} />
+                <Text style={styles.desktopBackText}>Geri</Text>
+              </TouchableOpacity>
+              <Text style={styles.desktopTopTitle} numberOfLines={1}>
+                {currentAnime?.title_english || currentAnime?.title || route.params?.animeTitle || 'Clofthel'}
               </Text>
-
-              <View style={styles.metaLineRow}>
-                {(currentAnime?.rating || currentAnime?.averageScore) ? (
-                  <>
-                    <Ionicons name="star" size={11} color={COLORS.accent} />
-                    <Text style={styles.metaScoreText}>
-                      {currentAnime?.rating ? currentAnime.rating : (currentAnime.averageScore / 10).toFixed(1)}
-                    </Text>
-                    <Text style={styles.metaDot}>·</Text>
-                  </>
-                ) : null}
-                <Text style={styles.metaLineText}>
-                  {[
-                    currentAnime?.format === 'MOVIE' ? 'Film' : (currentAnime?.format || 'TV'),
-                    (currentAnime?.totalEpisodes || episodes.length > 0)
-                      ? `${currentAnime?.totalEpisodes || episodes.length} Bölüm`
-                      : null,
-                  ].filter(Boolean).join(' · ')}
-                </Text>
-              </View>
-            </View>
-
-            {/* ── Sleek Prev / Next Episode Controls ──── */}
-            <View style={styles.navigationWrapper}>
               <TouchableOpacity
-                style={[styles.navButtonPrev, currentEpisodeNumber <= 1 && styles.navButtonDisabled]}
-                disabled={currentEpisodeNumber <= 1 || isInlineResolving}
-                onPress={() => handleTransitionToEpisode(currentEpisodeNumber - 1)}
-                activeOpacity={0.78}
+                style={styles.desktopSettingsBtn}
+                activeOpacity={0.75}
+                onPress={() => {
+                  setSettingsTab('main');
+                  setIsSettingsOpen(true);
+                }}
               >
-                <Ionicons name="play-skip-back" size={14} color={currentEpisodeNumber <= 1 ? COLORS.textMuted : COLORS.textPrimary} />
-                <Text style={[styles.navButtonPrevText, currentEpisodeNumber <= 1 && styles.navButtonTextDisabled]}>
-                  Önceki
-                </Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={[styles.navButtonNext, isInlineResolving && styles.navButtonNextDisabled]}
-                disabled={isInlineResolving}
-                onPress={() => handleTransitionToEpisode(currentEpisodeNumber + 1)}
-                activeOpacity={0.85}
-              >
-                <Text style={styles.navButtonNextText}>Sonraki Bölüm</Text>
-                <Ionicons name="play-skip-forward" size={14} color={COLORS.bgPrimary} />
+                <Ionicons name="settings-outline" size={18} color={COLORS.textPrimary} />
+                <Text style={styles.desktopSettingsBtnText}>Ayarlar</Text>
               </TouchableOpacity>
             </View>
 
-            {/* ── Clean Season Dropdown Trigger ───────── */}
-            {seasons && seasons.length > 1 && (() => {
-              const activeIdx = seasons.findIndex(
-                s => s && (String(s._id) === String(animeId) || String(s.anilist_id) === String(currentAnilistId))
-              );
-              const activeS = activeIdx >= 0 ? seasons[activeIdx] : seasons[0];
-              const sLabel = activeS?.label || activeS?.title_english || activeS?.title_romaji || activeS?.title || `Sezon ${activeIdx + 1}`;
-              return (
-                <TouchableOpacity
-                  style={styles.seasonDropdownBtn}
-                  activeOpacity={0.78}
-                  onPress={() => setIsSeasonModalVisible(true)}
-                >
-                  <View style={styles.seasonDropdownTag}>
-                    <Text style={styles.seasonDropdownTagText}>
-                      Sezon {activeIdx >= 0 ? activeIdx + 1 : 1}
-                    </Text>
-                  </View>
-                  <Text style={styles.seasonDropdownTitle} numberOfLines={1}>
-                    {sLabel}
-                  </Text>
-                  <View style={styles.seasonDropdownRight}>
-                    <Text style={styles.seasonDropdownCount}>{seasons.length}</Text>
-                    <Ionicons name="chevron-down" size={16} color={COLORS.textSecondary} />
-                  </View>
-                </TouchableOpacity>
-              );
-            })()}
-
-            {/* ── Flat Minimalist Episodes List ───────── */}
-            {episodes && episodes.length > 0 && (
-              <View style={styles.episodesSection}>
-                <View style={styles.episodesHeaderRow}>
-                  <Text style={styles.sectionTitle}>Bölümler</Text>
-                  <Text style={styles.episodesCountText}>
-                    {currentEpisodeNumber} / {episodes.length}
-                  </Text>
+            <View style={styles.desktopColumns}>
+              <ScrollView
+                style={styles.desktopLeftCol}
+                contentContainerStyle={styles.desktopLeftContent}
+                showsVerticalScrollIndicator={false}
+              >
+                <View style={[styles.desktopPlayerCard, { height: Math.max(360, desktopPlayerBoxHeight) }]}>
+                  {renderPlayerElement()}
                 </View>
+                <View style={styles.desktopDetailsBelow}>
+                  {renderEpisodeHeaderAndControls()}
+                </View>
+              </ScrollView>
 
-                {episodes.map((ep, index) => {
-                  const isActive = currentEpisodeNumber === ep.episode_number;
-                  const thumbUri = ep.thumbnail || currentAnime?.bannerImage || currentAnime?.coverImage || null;
-                  return (
-                    <TouchableOpacity
-                      key={ep._id ? String(ep._id) : (ep.episode_number ? String(ep.episode_number) : String(index))}
-                      style={[styles.episodeRow, isActive && styles.episodeRowActive]}
-                      activeOpacity={0.75}
-                      disabled={isInlineResolving}
-                      onPress={() => {
-                        if (isActive) return;
-                        handleTransitionToEpisode(ep.episode_number);
-                      }}
-                    >
-                      <View style={styles.episodeThumbWrap}>
-                        {thumbUri ? (
-                          <Image
-                            source={{ uri: thumbUri }}
-                            style={styles.episodeThumbImg}
-                            contentFit="cover"
-                            transition={180}
-                          />
-                        ) : (
-                          <View style={styles.episodeThumbPlaceholder}>
-                            <Text style={styles.episodeThumbFallbackNum}>{ep.episode_number}</Text>
-                          </View>
-                        )}
-                        <View style={[styles.episodeNumPill, isActive && styles.episodeNumPillActive]}>
-                          <Text style={[styles.episodeNumPillText, isActive && styles.episodeNumPillTextActive]}>
-                            {ep.episode_number}
-                          </Text>
-                        </View>
-                      </View>
-
-                      <View style={styles.episodeRowInfo}>
-                        <Text
-                          style={[styles.episodeRowTitle, isActive && styles.episodeRowTitleActive]}
-                          numberOfLines={2}
-                        >
-                          {cleanEpTitle(ep.episode_title) || `${ep.episode_number}. Bölüm`}
-                        </Text>
-                        <Text style={[styles.episodeRowSub, isActive && styles.episodeRowSubActive]} numberOfLines={1}>
-                          {isActive ? 'Şu an oynatılıyor' : (ep.release_date || `${ep.episode_number}. Bölüm · HD`)}
-                        </Text>
-                      </View>
-
-                      <Ionicons
-                        name={isActive ? 'volume-high' : 'play-circle-outline'}
-                        size={20}
-                        color={isActive ? COLORS.accent : COLORS.textMuted}
-                      />
-                    </TouchableOpacity>
-                  );
-                })}
+              <View style={styles.desktopRightSidebar}>
+                <ScrollView
+                  contentContainerStyle={styles.desktopRightSidebarContent}
+                  showsVerticalScrollIndicator={false}
+                >
+                  {renderEpisodesListContent()}
+                </ScrollView>
               </View>
+            </View>
+          </View>
+        ) : (
+          <>
+            <View style={[
+              styles.videoPlayerBox,
+              !isFullscreen && { height: dynamicPlayerHeight },
+              isFullscreen && styles.videoPlayerBoxFullscreen,
+            ]}>
+              {renderPlayerElement()}
+            </View>
+
+            {!isFullscreen && (
+              <ScrollView
+                style={styles.detailsScrollView}
+                contentContainerStyle={styles.detailsContent}
+                showsVerticalScrollIndicator={false}
+              >
+                {renderEpisodeHeaderAndControls()}
+                {renderEpisodesListContent()}
+              </ScrollView>
             )}
-          </ScrollView>
+          </>
         )}
       </SafeAreaView>
 
@@ -1522,8 +1614,160 @@ export default function WatchScreen({ route, navigation }) {
         </TouchableOpacity>
       </Modal>
 
-      {/* Settings Bottom Sheet */}
+      {/* Settings Bottom Sheet (Modal on Web/Desktop so it always renders cleanly above the video iframe) */}
       {isSettingsOpen && (
+        IS_WEB ? (
+          <Modal
+            visible={isSettingsOpen}
+            transparent
+            animationType="fade"
+            onRequestClose={() => {
+              setIsSettingsOpen(false);
+              sendControlCommand('playVideo', null);
+            }}
+          >
+            <View style={styles.desktopSettingsModalBackdrop}>
+              <TouchableOpacity
+                style={StyleSheet.absoluteFill}
+                activeOpacity={1}
+                onPress={() => {
+                  setIsSettingsOpen(false);
+                  sendControlCommand('playVideo', null);
+                }}
+              />
+              <View style={styles.desktopSettingsModalCard}>
+                <ScrollView bounces={false} showsVerticalScrollIndicator={false}>
+                  {settingsTab === 'main' && (
+                    <View>
+                      <View style={styles.sheetHeader}>
+                        <Text style={styles.sheetHeaderText}>Oynatma Ayarları</Text>
+                      </View>
+                      <TouchableOpacity style={styles.sheetItem} onPress={() => setSettingsTab('quality')}>
+                        <Text style={styles.sheetItemText}>Kalite</Text>
+                        <Text style={styles.sheetItemValue}>{currentQualityLabel}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={styles.sheetItem} onPress={() => setSettingsTab('speed')}>
+                        <Text style={styles.sheetItemText}>Oynatma Hızı</Text>
+                        <Text style={styles.sheetItemValue}>{currentSpeedLabel}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={styles.sheetItem} onPress={() => setSettingsTab('clarity')}>
+                        <Text style={styles.sheetItemText}>Görüntü Netliği (AI)</Text>
+                        <Text style={[styles.sheetItemValue, clarityMode !== 'off' ? { color: COLORS.accent } : {}]}>
+                          {clarityMode === 'off' && 'Kapalı'}
+                          {clarityMode === 'performance' && 'Performans'}
+                          {clarityMode === 'balanced' && 'Dengeli'}
+                          {clarityMode === 'ai-native' && 'AI Native'}
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={styles.sheetItem}
+                        onPress={() => {
+                          setIsSettingsOpen(false);
+                          navigation.navigate('PlayerSettings');
+                        }}
+                      >
+                        <Text style={styles.sheetItemText}>Player & Buton Ayarları</Text>
+                        <Ionicons name="chevron-forward" size={16} color={COLORS.textSecondary} />
+                      </TouchableOpacity>
+                    </View>
+                  )}
+
+                  {settingsTab === 'quality' && (
+                    <View>
+                      <TouchableOpacity style={styles.sheetSubHeader} onPress={() => setSettingsTab('main')}>
+                        <Ionicons name="chevron-back" size={20} color="#FFF" style={{ marginRight: 8 }} />
+                        <Text style={styles.sheetHeaderText}>Kalite Seçin</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.sheetOption, selectedQuality === -1 && styles.sheetOptionActive]}
+                        onPress={() => {
+                          setSelectedQuality(-1);
+                          setCurrentQualityLabel('Otomatik');
+                          sendControlCommand('selectQuality', -1);
+                          setIsSettingsOpen(false);
+                          sendControlCommand('playVideo', null);
+                        }}
+                      >
+                        <Text style={styles.sheetOptionText}>Otomatik</Text>
+                        {selectedQuality === -1 && <Ionicons name="checkmark" size={18} color="#FFF" />}
+                      </TouchableOpacity>
+                      {qualityLevels.map((lvl) => (
+                        <TouchableOpacity
+                          key={lvl.index}
+                          style={[styles.sheetOption, selectedQuality === lvl.index && styles.sheetOptionActive]}
+                          onPress={() => {
+                            setSelectedQuality(lvl.index);
+                            setCurrentQualityLabel(lvl.height ? `${lvl.height}p` : `Kalite ${lvl.index + 1}`);
+                            sendControlCommand('selectQuality', lvl.index);
+                            setIsSettingsOpen(false);
+                            sendControlCommand('playVideo', null);
+                          }}
+                        >
+                          <Text style={styles.sheetOptionText}>{lvl.height ? `${lvl.height}p` : `Kalite ${lvl.index + 1}`}</Text>
+                          {selectedQuality === lvl.index && <Ionicons name="checkmark" size={18} color="#FFF" />}
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  )}
+
+                  {settingsTab === 'speed' && (
+                    <View>
+                      <TouchableOpacity style={styles.sheetSubHeader} onPress={() => setSettingsTab('main')}>
+                        <Ionicons name="chevron-back" size={20} color="#FFF" style={{ marginRight: 8 }} />
+                        <Text style={styles.sheetHeaderText}>Hız Seçin</Text>
+                      </TouchableOpacity>
+                      {[0.5, 1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 5.0].map((speed) => (
+                        <TouchableOpacity
+                          key={speed}
+                          style={[styles.sheetOption, selectedSpeed === speed && styles.sheetOptionActive]}
+                          onPress={() => {
+                            setSelectedSpeed(speed);
+                            setCurrentSpeedLabel(speed === 1.0 ? 'Normal (1.0x)' : `${speed}x`);
+                            sendControlCommand('setPlaySpeed', speed);
+                            setIsSettingsOpen(false);
+                            sendControlCommand('playVideo', null);
+                          }}
+                        >
+                          <Text style={styles.sheetOptionText}>{speed === 1.0 ? 'Normal (1.0x)' : `${speed}x`}</Text>
+                          {selectedSpeed === speed && <Ionicons name="checkmark" size={18} color="#FFF" />}
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  )}
+
+                  {settingsTab === 'clarity' && (
+                    <View>
+                      <TouchableOpacity style={styles.sheetSubHeader} onPress={() => setSettingsTab('main')}>
+                        <Ionicons name="chevron-back" size={20} color="#FFF" style={{ marginRight: 8 }} />
+                        <Text style={styles.sheetHeaderText}>Netlik Modu Seçin</Text>
+                      </TouchableOpacity>
+                      {[
+                        { label: 'Kapalı (Orijinal)', value: 'off' },
+                        { label: 'Performans (Düşük Güç)', value: 'performance' },
+                        { label: 'Dengeli (Önerilen)', value: 'balanced' },
+                        { label: 'AI Native (Maksimum)', value: 'ai-native' },
+                      ].map((mode) => (
+                        <TouchableOpacity
+                          key={mode.value}
+                          style={[styles.sheetOption, clarityMode === mode.value && styles.sheetOptionActive]}
+                          onPress={() => {
+                            setClarityMode(mode.value);
+                            sendControlCommand('setClarityMode', mode.value);
+                            sendControlCommand('playVideo', null);
+                            setIsSettingsOpen(false);
+                          }}
+                        >
+                          <Text style={styles.sheetOptionText}>{mode.label}</Text>
+                          {clarityMode === mode.value && <Ionicons name="checkmark" size={18} color="#FFF" />}
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  )}
+                </ScrollView>
+              </View>
+            </View>
+          </Modal>
+        ) : (
         <View style={styles.sheetContainer}>
           <TouchableOpacity
             style={styles.sheetBackdrop}
@@ -1677,6 +1921,7 @@ export default function WatchScreen({ route, navigation }) {
             </ScrollView>
           </Animated.View>
         </View>
+        )
       )}
       {Platform.OS !== 'web' && WebView && backgroundResolveUrl && (
         <View style={{ width: 1, height: 1, position: 'absolute', opacity: 0.01, pointerEvents: 'none' }}>
@@ -2384,11 +2629,77 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
           padding: 8px 18px;
           font-size: 13.5px;
         }
+
+        /* Desktop Inline Settings Popover directly under #btn-settings */
+        .inline-settings-menu {
+          position: absolute;
+          top: 56px;
+          right: 14px;
+          width: 248px;
+          max-height: calc(100% - 110px);
+          overflow-y: auto;
+          background: rgba(16, 16, 20, 0.94);
+          backdrop-filter: blur(18px);
+          -webkit-backdrop-filter: blur(18px);
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          border-radius: 12px;
+          padding: 6px;
+          z-index: 90;
+          box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72);
+          display: none;
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+          color: #F5F5F7;
+        }
+        .inline-settings-menu.open {
+          display: block;
+        }
+        .ism-header {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          padding: 8px 10px;
+          font-size: 12.5px;
+          font-weight: 700;
+          color: #F5F5F7;
+          border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+          margin-bottom: 4px;
+          cursor: pointer;
+        }
+        .ism-item {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          width: 100%;
+          padding: 9px 10px;
+          border: none;
+          background: transparent;
+          color: #F5F5F7;
+          font-size: 13px;
+          font-weight: 500;
+          border-radius: 8px;
+          cursor: pointer;
+          text-align: left;
+          transition: background 0.12s ease;
+        }
+        .ism-item:hover {
+          background: rgba(255, 255, 255, 0.09);
+        }
+        .ism-item.active {
+          color: var(--accent-color);
+          font-weight: 700;
+          background: rgba(244, 63, 94, 0.12);
+        }
+        .ism-val {
+          color: rgba(255, 255, 255, 0.62);
+          font-size: 12px;
+          font-weight: 600;
+        }
       </style>
     </head>
     <body>
-      <div class="player-container" id="player-container">
+      <div class="player-container" id="player-container" tabindex="0">
         <video id="player" playsinline preload="auto"></video>
+        <div class="inline-settings-menu" id="inline-settings-menu"></div>
         <div class="loading-overlay" id="loading-overlay">
           <div class="spinner"></div>
         </div>
@@ -2710,7 +3021,7 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
               levelLoadingMaxRetry: 5,
               capLevelToPlayerSize: ${activeClarity === 'ai-native' ? 'false' : 'true'},
               xhrSetup: function(xhr, reqUrl) {
-                if (reqUrl && reqUrl.indexOf('tranimeizle.') !== -1) {
+                if (window.ReactNativeWebView && reqUrl && reqUrl.indexOf('tranimeizle.') !== -1) {
                   xhr.withCredentials = true;
                 }
               }
@@ -2722,7 +3033,7 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
               hls.attachMedia(video);
             };
             if (videoUrl && videoUrl.indexOf('/api/watch/') !== -1) {
-              fetch(videoUrl, { credentials: 'include' })
+              fetch(videoUrl, window.ReactNativeWebView ? { credentials: 'include' } : {})
                 .then(res => res.text())
                 .then(rawPath => {
                   const trimmed = (rawPath || '').trim();
@@ -2780,6 +3091,49 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
           }
           sendToParent({ type: 'playerReady' });
         }
+
+        window.loadNewSource = function(payload) {
+          if (!payload || !payload.url) return;
+          if (hlsInstance) {
+            try { hlsInstance.destroy(); } catch (e) {}
+            hlsInstance = null;
+          }
+          hasStartedPlaying = false;
+          if (loadingOverlay) loadingOverlay.style.opacity = '1';
+          const nextUrl = payload.url;
+          const nextIsMp4 = !!payload.isMp4;
+          const nextStartAt = Number(payload.startAt) || 0;
+          if (nextIsMp4) {
+            video.src = nextUrl;
+            const onMeta = function() {
+              video.removeEventListener('loadedmetadata', onMeta);
+              if (nextStartAt > 0) video.currentTime = nextStartAt;
+              video.play().catch(() => {});
+            };
+            video.addEventListener('loadedmetadata', onMeta);
+          } else if (Hls.isSupported()) {
+            const hls = new Hls({
+              maxBufferLength: 25,
+              maxMaxBufferLength: 50,
+              maxBufferSize: 30 * 1024 * 1024,
+              backBufferLength: 15,
+              maxBufferHole: 0.8,
+              enableWorker: true,
+              capLevelToPlayerSize: ${activeClarity === 'ai-native' ? 'false' : 'true'},
+            });
+            hlsInstance = hls;
+            hls.loadSource(nextUrl);
+            hls.attachMedia(video);
+            hls.on(Hls.Events.MANIFEST_PARSED, function() {
+              populateQualityLevels(hls.levels);
+              if (nextStartAt > 0) video.currentTime = nextStartAt;
+              video.play().catch(() => {});
+            });
+          } else {
+            video.src = nextUrl;
+            video.play().catch(() => {});
+          }
+        };
         
         function populateQualityLevels(levels) {
           const formattedLevels = levels.map((lvl, idx) => ({
@@ -3084,7 +3438,116 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
         }, { passive: false });
         
         const btnSettings = document.getElementById('btn-settings');
+        const inlineMenu = document.getElementById('inline-settings-menu');
+        let isInlineSettingsOpen = false;
+        let inlineMenuTab = 'main';
+        let currentQualityIdx = -1;
+        let currentQualityText = 'Otomatik';
+        let currentSpeedVal = ${prefs.defaultSpeed};
+        let currentClarityVal = '${activeClarity}';
+        let availableLevelsCache = [];
+
+        function closeInlineSettings() {
+          isInlineSettingsOpen = false;
+          if (inlineMenu) inlineMenu.classList.remove('open');
+        }
+
+        function renderInlineSettings() {
+          if (!inlineMenu) return;
+          const clarityLabels = { off: 'Kapalı', performance: 'Performans', balanced: 'Dengeli', 'ai-native': 'AI Native' };
+          if (inlineMenuTab === 'main') {
+            inlineMenu.innerHTML =
+              '<button class="ism-item" data-tab="quality"><span>Kalite</span><span class="ism-val">' + currentQualityText + ' ›</span></button>' +
+              '<button class="ism-item" data-tab="speed"><span>Oynatma Hızı</span><span class="ism-val">' + (currentSpeedVal === 1 ? 'Normal' : currentSpeedVal + 'x') + ' ›</span></button>' +
+              '<button class="ism-item" data-tab="clarity"><span>Görüntü Netliği</span><span class="ism-val">' + (clarityLabels[currentClarityVal] || 'Kapalı') + ' ›</span></button>';
+          } else if (inlineMenuTab === 'quality') {
+            let html = '<div class="ism-header" data-back="1">‹ Kalite</div>';
+            html += '<button class="ism-item ' + (currentQualityIdx === -1 ? 'active' : '') + '" data-quality="-1"><span>Otomatik</span>' + (currentQualityIdx === -1 ? '<span>✓</span>' : '') + '</button>';
+            availableLevelsCache.forEach(function(lvl) {
+              const lbl = lvl.height ? (lvl.height + 'p') : ('Kalite ' + (lvl.index + 1));
+              const act = currentQualityIdx === lvl.index;
+              html += '<button class="ism-item ' + (act ? 'active' : '') + '" data-quality="' + lvl.index + '"><span>' + lbl + '</span>' + (act ? '<span>✓</span>' : '') + '</button>';
+            });
+            inlineMenu.innerHTML = html;
+          } else if (inlineMenuTab === 'speed') {
+            let html = '<div class="ism-header" data-back="1">‹ Oynatma Hızı</div>';
+            [0.5, 0.75, 1, 1.25, 1.5, 2, 3].forEach(function(sp) {
+              const act = Math.abs(currentSpeedVal - sp) < 0.01;
+              html += '<button class="ism-item ' + (act ? 'active' : '') + '" data-speed="' + sp + '"><span>' + (sp === 1 ? 'Normal (1x)' : sp + 'x') + '</span>' + (act ? '<span>✓</span>' : '') + '</button>';
+            });
+            inlineMenu.innerHTML = html;
+          } else if (inlineMenuTab === 'clarity') {
+            let html = '<div class="ism-header" data-back="1">‹ Görüntü Netliği</div>';
+            [
+              { v: 'off', l: 'Kapalı' },
+              { v: 'performance', l: 'Performans' },
+              { v: 'balanced', l: 'Dengeli' },
+              { v: 'ai-native', l: 'AI Native' }
+            ].forEach(function(m) {
+              const act = currentClarityVal === m.v;
+              html += '<button class="ism-item ' + (act ? 'active' : '') + '" data-clarity="' + m.v + '"><span>' + m.l + '</span>' + (act ? '<span>✓</span>' : '') + '</button>';
+            });
+            inlineMenu.innerHTML = html;
+          }
+        }
+
+        if (inlineMenu) {
+          inlineMenu.addEventListener('click', function(e) {
+            e.stopPropagation();
+            const el = e.target.closest('[data-tab],[data-back],[data-quality],[data-speed],[data-clarity]');
+            if (!el) return;
+            if (el.dataset.back) {
+              inlineMenuTab = 'main';
+              renderInlineSettings();
+              return;
+            }
+            if (el.dataset.tab) {
+              inlineMenuTab = el.dataset.tab;
+              renderInlineSettings();
+              return;
+            }
+            if (el.dataset.quality !== undefined) {
+              const idx = parseInt(el.dataset.quality, 10);
+              currentQualityIdx = idx;
+              const found = availableLevelsCache.find(function(l) { return l.index === idx; });
+              currentQualityText = idx === -1 ? 'Otomatik' : (found && found.height ? (found.height + 'p') : ('Kalite ' + (idx + 1)));
+              if (window.selectQuality) window.selectQuality(idx);
+              closeInlineSettings();
+              return;
+            }
+            if (el.dataset.speed !== undefined) {
+              const sp = parseFloat(el.dataset.speed);
+              currentSpeedVal = sp;
+              if (window.setPlaySpeed) window.setPlaySpeed(sp);
+              closeInlineSettings();
+              return;
+            }
+            if (el.dataset.clarity !== undefined) {
+              const cm = el.dataset.clarity;
+              currentClarityVal = cm;
+              if (window.setClarityMode) window.setClarityMode(cm);
+              closeInlineSettings();
+              return;
+            }
+          });
+        }
+
         bindFastClick(btnSettings, () => {
+          if (!window.ReactNativeWebView) {
+            isInlineSettingsOpen = !isInlineSettingsOpen;
+            if (isInlineSettingsOpen) {
+              inlineMenuTab = 'main';
+              if (hlsInstance && Array.isArray(hlsInstance.levels)) {
+                availableLevelsCache = hlsInstance.levels.map(function(l, i) { return { index: i, height: l.height }; });
+              }
+              renderInlineSettings();
+              if (inlineMenu) inlineMenu.classList.add('open');
+              showControls();
+            } else {
+              closeInlineSettings();
+            }
+            return;
+          }
           video.pause();
           sendToParent({ type: 'openSettings' });
           resetControlsTimeout();
@@ -3107,10 +3570,76 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
         }
         
         function hideControls() {
-          if (!video.paused) {
+          if (!video.paused && !isInlineSettingsOpen) {
             controlsOverlay.classList.add('hidden');
           }
         }
+
+        // Desktop mouse hover reveals controls cleanly and hides on mouseleave
+        container.addEventListener('mousemove', () => {
+          showControls();
+        }, { passive: true });
+        container.addEventListener('mouseenter', () => {
+          showControls();
+        }, { passive: true });
+        container.addEventListener('mouseleave', () => {
+          if (!video.paused && !isInlineSettingsOpen) {
+            controlsOverlay.classList.add('hidden');
+          }
+        }, { passive: true });
+        container.addEventListener('click', () => {
+          if (isInlineSettingsOpen) closeInlineSettings();
+          container.focus({ preventScroll: true });
+        });
+
+        // Native HTML5 fullscreenchange sync (single-click fullscreen without React remount)
+        document.addEventListener('fullscreenchange', () => {
+          const fsNow = Boolean(document.fullscreenElement);
+          _isFullscreenLocal = fsNow;
+          if (typeof updateFullscreenIcons === 'function') updateFullscreenIcons(fsNow);
+          updateLayoutMode();
+          showControls();
+        });
+
+        // Desktop Keyboard Shortcuts: Left/Right arrows, Space, F, M, Up/Down volume
+        window.addEventListener('keydown', (e) => {
+          if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+          if (e.key === 'ArrowRight') {
+            e.preventDefault();
+            video.currentTime = Math.min(video.duration || 0, video.currentTime + skipInterval);
+            showSkipToast('+' + skipInterval + ' sn');
+            showControls();
+          } else if (e.key === 'ArrowLeft') {
+            e.preventDefault();
+            video.currentTime = Math.max(0, video.currentTime - skipInterval);
+            showSkipToast('-' + skipInterval + ' sn');
+            showControls();
+          } else if (e.key === ' ' || e.key === 'k' || e.key === 'K') {
+            e.preventDefault();
+            togglePlay();
+            showControls();
+          } else if (e.key === 'f' || e.key === 'F') {
+            e.preventDefault();
+            toggleFullscreen();
+          } else if (e.key === 'm' || e.key === 'M') {
+            e.preventDefault();
+            video.muted = !video.muted;
+            showSkipToast(video.muted ? 'Sessiz' : 'Ses Açık');
+            showControls();
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            video.volume = Math.min(1, (video.volume || 1) + 0.1);
+            showSkipToast('Ses %' + Math.round(video.volume * 100));
+            showControls();
+          } else if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            video.volume = Math.max(0, (video.volume || 1) - 0.1);
+            showSkipToast('Ses %' + Math.round(video.volume * 100));
+            showControls();
+          } else if (e.key === 'Escape' && isInlineSettingsOpen) {
+            closeInlineSettings();
+          }
+        });
         
         function resetControlsTimeout() {
           clearTimeout(controlsTimer);
@@ -3460,6 +3989,10 @@ const generatePlayerHtml = (videoUrl, isMp4, clarityMode = 'off', startAt = 0, p
                 if (window.setButtonSize) window.setButtonSize(data.value);
               } else if (data.type === 'setSkipTimes') {
                 if (window.setSkipTimes) window.setSkipTimes(data.value);
+              } else if (data.type === 'desktopKey') {
+                window.dispatchEvent(new KeyboardEvent('keydown', { key: data.value, bubbles: true, cancelable: true }));
+              } else if (data.type === 'loadSource' && window.loadNewSource) {
+                window.loadNewSource(data.value);
               } else if (data.type === 'setAutoSkipIntro') {
                 if (window.setAutoSkipIntro) window.setAutoSkipIntro(data.value);
               } else if (data.type === 'applyPlayerPrefs') {
@@ -3581,7 +4114,37 @@ function WebVideoPlayer({ videoUrl, onMessage, webViewRef, clarityMode, startAt,
     isMp4 = true;
   }
 
-  const [initialHtml] = useState(() => generatePlayerHtml(videoSourceUrl, isMp4, clarityMode, startAt, playerPrefs, aniSkipData));
+  // On Electron desktop, always route tranimeizle HLS / watch URLs through local Node.js /__hls__ proxy
+  if (
+    typeof window !== 'undefined' &&
+    window.__CLOFTHEL_DESKTOP__?.isDesktop &&
+    videoSourceUrl &&
+    !isMp4 &&
+    !videoSourceUrl.includes('/__hls__') &&
+    (videoSourceUrl.includes('tranimeizle.') || videoSourceUrl.includes('/api/watch/'))
+  ) {
+    videoSourceUrl = `${window.location.origin}/__hls__?url=${encodeURIComponent(videoSourceUrl)}`;
+  }
+
+  // Keep iframe mounted across episode changes so HTML5 fullscreen NEVER exits!
+  const [initialHtml] = useState(() =>
+    generatePlayerHtml(videoSourceUrl, isMp4, clarityMode, startAt, playerPrefs, aniSkipData)
+  );
+  const lastLoadedUrlRef = useRef(videoSourceUrl);
+
+  useEffect(() => {
+    if (!videoSourceUrl || videoSourceUrl === lastLoadedUrlRef.current) return;
+    lastLoadedUrlRef.current = videoSourceUrl;
+    if (webViewRef.current && webViewRef.current.contentWindow) {
+      webViewRef.current.contentWindow.postMessage(
+        JSON.stringify({
+          type: 'loadSource',
+          value: { url: videoSourceUrl, isMp4, startAt: startAt || 0 },
+        }),
+        '*'
+      );
+    }
+  }, [videoSourceUrl, isMp4, startAt]);
 
   useEffect(() => {
     if (webViewRef.current && webViewRef.current.contentWindow) {
@@ -3631,7 +4194,22 @@ function WebVideoPlayer({ videoUrl, onMessage, webViewRef, clarityMode, startAt,
     };
 
     window.addEventListener('message', handler);
-    return () => window.removeEventListener('message', handler);
+
+    const keyHandler = (e) => {
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+      const iframeWin = webViewRef.current && webViewRef.current.contentWindow;
+      if (!iframeWin) return;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === ' ' || e.key === 'f' || e.key === 'F' || e.key === 'm' || e.key === 'M') {
+        e.preventDefault();
+        iframeWin.postMessage(JSON.stringify({ type: 'desktopKey', value: e.key }), '*');
+      }
+    };
+    window.addEventListener('keydown', keyHandler);
+
+    return () => {
+      window.removeEventListener('message', handler);
+      window.removeEventListener('keydown', keyHandler);
+    };
   }, [onMessage]);
 
   return (
@@ -3657,7 +4235,132 @@ function WebVideoPlayer({ videoUrl, onMessage, webViewRef, clarityMode, startAt,
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: COLORS.bgPrimary,
+  },
+  desktopWatchShell: {
+    flex: 1,
+    backgroundColor: COLORS.bgPrimary,
+  },
+  desktopTopBar: {
+    height: 56,
+    maxWidth: 1480,
+    width: '100%',
+    alignSelf: 'center',
+    paddingHorizontal: 24,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 16,
+  },
+  desktopBackBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  desktopBackText: {
+    color: COLORS.textPrimary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  desktopTopTitle: {
+    flex: 1,
+    color: COLORS.textSecondary,
+    fontSize: 14,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  desktopSettingsBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  desktopSettingsBtnText: {
+    color: COLORS.textPrimary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  desktopColumns: {
+    flex: 1,
+    flexDirection: 'row',
+    maxWidth: 1480,
+    width: '100%',
+    alignSelf: 'center',
+    paddingHorizontal: 24,
+    paddingBottom: 20,
+    gap: 24,
+  },
+  desktopLeftCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  desktopLeftContent: {
+    paddingBottom: 32,
+  },
+  desktopPlayerCard: {
+    width: '100%',
     backgroundColor: '#000',
+    borderRadius: 14,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    position: 'relative',
+  },
+  desktopDetailsBelow: {
+    paddingTop: 16,
+  },
+  desktopSynopsisBox: {
+    marginTop: 16,
+    padding: 16,
+    borderRadius: 12,
+    backgroundColor: 'rgba(255,255,255,0.03)',
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  desktopSynopsisText: {
+    color: COLORS.textSecondary,
+    fontSize: 13.5,
+    lineHeight: 21,
+  },
+  desktopRightSidebar: {
+    width: 380,
+    backgroundColor: COLORS.bgCard,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    overflow: 'hidden',
+  },
+  desktopRightSidebarContent: {
+    padding: 14,
+    paddingBottom: 24,
+  },
+  desktopSettingsModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.68)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  desktopSettingsModalCard: {
+    width: '100%',
+    maxWidth: 420,
+    maxHeight: '80%',
+    backgroundColor: '#141418',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
+    padding: 18,
   },
   playerWrapper: {
     flex: 1,

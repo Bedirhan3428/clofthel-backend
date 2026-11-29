@@ -1,0 +1,60 @@
+{
+  "name": "clofthel-desktop",
+  "version": "1.9.0",
+  "description": "Clofthel Windows Desktop App",
+  "author": "Bedirhan İmer",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "build:scraper": "node build-scraper.js",
+    "export:web": "cd .. && npx expo export --platform web --output-dir desktop/web-dist",
+    "build:win": "node build-scraper.js && electron-builder --win --x64",
+    "dist:win": "npm run export:web && npm run build:win"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.bedirhan.clofthel.desktop",
+    "productName": "Clofthel",
+    "copyright": "Copyright © 2026 Clofthel",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "scraper.js",
+      "mobileResolver.cjs",
+      "icon.png",
+      "web-dist/**/*"
+    ],
+    "win": {
+      "icon": "icon.png",
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        },
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "Clofthel-Portable-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Clofthel",
+      "artifactName": "Clofthel-Setup-${version}.exe"
+    }
+  }
+}

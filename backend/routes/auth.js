@@ -475,4 +475,91 @@ router.post('/google', async (req, res) => {
   }
 });
 
+// ── Signed Web-to-Desktop Auth Sessions (clofthel.com.tr/auth/desktop) ──
+const crypto = require('crypto');
+const desktopAuthSessions = new Map();
+const DESKTOP_SESSION_TTL_MS = 10 * 60 * 1000;
+
+function signDesktopSessionId(sessionId) {
+  const secret = process.env.JWT_SECRET || 'clofthel_desktop_auth_secret';
+  return crypto.createHmac('sha256', secret).update(String(sessionId)).digest('hex');
+}
+
+function cleanupExpiredDesktopSessions() {
+  const now = Date.now();
+  for (const [key, val] of desktopAuthSessions.entries()) {
+    if (!val || now > val.expiresAt) desktopAuthSessions.delete(key);
+  }
+}
+
+router.post('/desktop-session/init', (req, res) => {
+  cleanupExpiredDesktopSessions();
+  const sessionId = crypto.randomBytes(24).toString('hex');
+  const sig = signDesktopSessionId(sessionId);
+  desktopAuthSessions.set(sessionId, {
+    sig,
+    status: 'pending',
+    token: null,
+    user: null,
+    expiresAt: Date.now() + DESKTOP_SESSION_TTL_MS,
+  });
+  const loginUrl = `https://clofthel.com.tr/auth/desktop?s=${encodeURIComponent(sessionId)}&sig=${encodeURIComponent(sig)}`;
+  res.json({ success: true, sessionId, sig, loginUrl, expiresInSeconds: 600 });
+});
+
+router.post('/desktop-session/complete', protect, (req, res) => {
+  cleanupExpiredDesktopSessions();
+  const { sessionId, sig } = req.body || {};
+  if (!sessionId || !sig) {
+    return res.status(400).json({ success: false, error: 'Geçersiz oturum bağlantısı.' });
+  }
+  const expectedSig = signDesktopSessionId(sessionId);
+  if (sig !== expectedSig) {
+    return res.status(403).json({ success: false, error: 'İmza doğrulaması başarısız.' });
+  }
+  const entry = desktopAuthSessions.get(sessionId);
+  if (!entry || Date.now() > entry.expiresAt) {
+    return res.status(410).json({ success: false, error: 'Giriş bağlantısının süresi dolmuş.' });
+  }
+
+  const authHeader = req.headers.authorization || '';
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : null;
+  if (!bearerToken) {
+    return res.status(401).json({ success: false, error: 'Oturum anahtarı bulunamadı.' });
+  }
+
+  entry.status = 'completed';
+  entry.token = bearerToken;
+  entry.user = {
+    id: req.user._id,
+    _id: req.user._id,
+    name: req.user.name,
+    email: req.user.email,
+    avatar: req.user.avatar,
+    isVerified: req.user.isVerified,
+    hasAcceptedLegal: req.user.hasAcceptedLegal,
+  };
+  desktopAuthSessions.set(sessionId, entry);
+  res.json({ success: true });
+});
+
+router.get('/desktop-session/poll', (req, res) => {
+  cleanupExpiredDesktopSessions();
+  const sessionId = String(req.query.s || '');
+  const sig = String(req.query.sig || '');
+  if (!sessionId || !sig || sig !== signDesktopSessionId(sessionId)) {
+    return res.status(403).json({ success: false, status: 'invalid' });
+  }
+  const entry = desktopAuthSessions.get(sessionId);
+  if (!entry || Date.now() > entry.expiresAt) {
+    return res.json({ success: true, status: 'expired' });
+  }
+  if (entry.status === 'completed' && entry.token && entry.user) {
+    const payload = { success: true, status: 'completed', token: entry.token, user: entry.user };
+    desktopAuthSessions.delete(sessionId);
+    return res.json(payload);
+  }
+  return res.json({ success: true, status: 'pending' });
+});
+
 module.exports = router;

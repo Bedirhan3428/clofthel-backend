@@ -14,6 +14,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Dimensions,
+  useWindowDimensions,
   FlatList,
   Animated,
   Modal,
@@ -97,6 +98,8 @@ const toPureAniListId = (val) => {
 };
 
 export default function AnimeDetailScreen({ route, navigation }) {
+  const { width: winWidth } = useWindowDimensions();
+  const isDesktopWeb = Platform.OS === 'web' && winWidth >= 960;
   const insets = useSafeAreaInsets();
   const { showAlert } = useAlert();
   const { user } = useContext(AuthContext);
@@ -1512,7 +1515,8 @@ export default function AnimeDetailScreen({ route, navigation }) {
         <Ionicons name="chevron-back" size={22} color={COLORS.textPrimary} />
       </TouchableOpacity>
 
-      {/* ── Sticky Centered Anime Title / Official ClearLogo (Never disappears!) ── */}
+      {/* ── Sticky Centered Anime Title / Official ClearLogo (Mobile only) ── */}
+      {!isDesktopWeb && (
       <Animated.View
         pointerEvents="none"
         style={[
@@ -1536,6 +1540,7 @@ export default function AnimeDetailScreen({ route, navigation }) {
           numberOfLines={2}
         />
       </Animated.View>
+      )}
 
       <Animated.ScrollView
         style={styles.scrollView}
@@ -1544,7 +1549,109 @@ export default function AnimeDetailScreen({ route, navigation }) {
         onScroll={onAnimatedScroll}
         scrollEventThrottle={16}
       >
-        {/* ── Crisp Full-Bleed Cinematic Hero (No Blur) ── */}
+        {isDesktopWeb ? (
+          <View style={styles.desktopHeroOuter}>
+            <View style={styles.desktopHeroCard}>
+              {(bannerImage || heroImage) ? (
+                <Image
+                  source={{ uri: bannerImage || heroImage }}
+                  style={styles.desktopHeroBackdrop}
+                  contentFit="cover"
+                  transition={250}
+                />
+              ) : null}
+              <LinearGradient
+                colors={['rgba(10, 10, 14, 0.94)', 'rgba(10, 10, 14, 0.84)', 'rgba(10, 10, 14, 0.96)']}
+                start={{ x: 0, y: 0.5 }}
+                end={{ x: 1, y: 0.5 }}
+                style={StyleSheet.absoluteFill}
+              />
+
+              {/* Left: Razor-sharp Cover Poster */}
+              {(coverImage || heroImage) ? (
+                <Image
+                  source={{ uri: coverImage || heroImage }}
+                  style={styles.desktopDetailPoster}
+                  contentFit="cover"
+                  transition={250}
+                />
+              ) : null}
+
+              {/* Right: Title, Meta, Synopsis, Actions */}
+              <View style={styles.desktopDetailInfo}>
+                <AnimeTitleLogo
+                  anilistId={activeHeroAniListId}
+                  title={mainTitleEn}
+                  maxWidth={560}
+                  maxHeight={88}
+                  align="left"
+                  textStyle={styles.desktopDetailTitle}
+                  numberOfLines={2}
+                />
+
+                <View style={[styles.metaLine, { justifyContent: 'flex-start', marginTop: 10 }]}>
+                  {averageScore > 0 && (
+                    <>
+                      <Ionicons name="star" size={13} color={COLORS.accent} />
+                      <Text style={styles.metaScore}>{(averageScore / 10).toFixed(1)}</Text>
+                    </>
+                  )}
+                  {averageScore > 0 && metaParts.length > 0 && <Text style={styles.metaDot}>·</Text>}
+                  {metaParts.length > 0 && (
+                    <Text style={styles.metaText} numberOfLines={1}>
+                      {metaParts.join(' · ')}
+                    </Text>
+                  )}
+                </View>
+
+                {description ? (
+                  <Text
+                    style={[styles.descriptionText, { marginTop: 12, maxWidth: 740 }]}
+                    numberOfLines={showFullDescription ? undefined : 4}
+                  >
+                    {description}
+                  </Text>
+                ) : null}
+
+                <View style={[styles.actionRow, { paddingHorizontal: 0, marginTop: 18, justifyContent: 'flex-start' }]}>
+                  {!isCurrentSeasonUpcoming && (
+                    <TouchableOpacity
+                      style={[styles.primaryPlayBtn, { maxWidth: 220 }, episodes.length === 0 && styles.primaryPlayBtnDisabled]}
+                      activeOpacity={0.85}
+                      disabled={episodes.length === 0}
+                      onPress={() => episodes.length > 0 && navigateToEpisode(episodes[0])}
+                    >
+                      <Ionicons name="play" size={17} color={COLORS.bgPrimary} />
+                      <Text style={styles.primaryPlayText}>
+                        {loadingEpisodes ? 'Yükleniyor...' : 'İzle'}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity
+                    style={[styles.iconActionBtn, isFavorite && styles.iconActionBtnActive]}
+                    onPress={handleToggleFavorite}
+                    activeOpacity={0.75}
+                  >
+                    <Ionicons
+                      name={isFavorite ? 'heart' : 'heart-outline'}
+                      size={20}
+                      color={isFavorite ? COLORS.accent : COLORS.textPrimary}
+                    />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.iconActionBtn}
+                    onPress={() => setIsListModalVisible(true)}
+                    activeOpacity={0.75}
+                  >
+                    <Ionicons name="add" size={22} color={COLORS.textPrimary} />
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </View>
+          </View>
+        ) : (
+        <>
+        {/* ── Crisp Full-Bleed Cinematic Hero (Mobile) ── */}
         <View style={styles.bannerContainer}>
           {heroImage ? (
             <Image
@@ -1591,7 +1698,7 @@ export default function AnimeDetailScreen({ route, navigation }) {
         </View>
 
         {/* ── Primary Action Bar (Watch + Compact Icon Actions) ── */}
-        <View style={styles.actionRow}>
+        <View style={[styles.actionRow, Platform.OS === 'web' && { maxWidth: 1080, width: '100%', alignSelf: 'center' }]}>
           {!isCurrentSeasonUpcoming && (
             <TouchableOpacity
               style={[styles.primaryPlayBtn, episodes.length === 0 && styles.primaryPlayBtnDisabled]}
@@ -1648,9 +1755,11 @@ export default function AnimeDetailScreen({ route, navigation }) {
             )}
           </View>
         )}
+        </>
+        )}
 
         {/* ── Episodes & Clean Season Selector ────────── */}
-        <View style={styles.section}>
+        <View style={[styles.section, isDesktopWeb && { maxWidth: 1200, width: '100%', alignSelf: 'center', paddingHorizontal: 24 }]}>
           {((seasons && seasons.length > 1) || (relatedMoviesOvas && relatedMoviesOvas.length > 0)) && (() => {
             const activeSeasonIdx = (seasons || []).findIndex(
               s => s && (String(s._id) === String(activeMongoId) || String(s.anilist_id) === String(activeMongoId))
@@ -2434,6 +2543,51 @@ const styles = StyleSheet.create({
   },
   scrollView: {
     flex: 1,
+  },
+  desktopHeroOuter: {
+    width: '100%',
+    maxWidth: 1200,
+    alignSelf: 'center',
+    paddingHorizontal: 24,
+    paddingTop: 72,
+    paddingBottom: 12,
+  },
+  desktopHeroCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 28,
+    padding: 28,
+    borderRadius: 18,
+    overflow: 'hidden',
+    backgroundColor: '#121216',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
+    position: 'relative',
+  },
+  desktopHeroBackdrop: {
+    ...StyleSheet.absoluteFillObject,
+    opacity: 0.28,
+  },
+  desktopDetailPoster: {
+    width: 210,
+    height: 300,
+    borderRadius: 14,
+    backgroundColor: COLORS.bgCard,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.14)',
+    zIndex: 2,
+  },
+  desktopDetailInfo: {
+    flex: 1,
+    minWidth: 0,
+    zIndex: 2,
+  },
+  desktopDetailTitle: {
+    color: COLORS.textPrimary,
+    fontSize: 28,
+    fontWeight: '800',
+    letterSpacing: -0.5,
+    lineHeight: 34,
   },
   centerContainer: {
     flex: 1,

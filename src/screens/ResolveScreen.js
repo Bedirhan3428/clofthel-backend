@@ -221,6 +221,7 @@ export default function ResolveScreen({ route, navigation }) {
           orijinal_ad: passedAnime?.orijinal_ad || animeTitle,
           title_romaji: passedAnime?.title_romaji || animeTitle,
           title_english: passedAnime?.title_english || animeTitle,
+          synonyms: passedAnime?.synonyms || [],
           title: animeTitle,
           format: passedAnime?.format || 'TV',
         });
@@ -324,9 +325,9 @@ export default function ResolveScreen({ route, navigation }) {
         return;
       }
 
-      // 3. If direct extraction requires captcha / JS execution, run in WebView
-      if (!IS_WEB && !WebView) {
-        setErrorMsg('HATA: WebView bileşeni yüklenemedi. (Native modül eksik)');
+      // 3. If direct extraction requires captcha / JS execution, run in WebView (mobile only)
+      if (IS_WEB || !WebView) {
+        setErrorMsg('Bu bölümün video akışı şu an çözülemedi. Lütfen tekrar deneyin.');
         setLoading(false);
         return;
       }

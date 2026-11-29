@@ -269,8 +269,17 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
+  const completeExternalLogin = async (token, userObj) => {
+    if (!token || !userObj) return { success: false };
+    await AsyncStorage.setItem('userToken', token);
+    setUserToken(token);
+    setUser(userObj);
+    syncPlayerPreferencesFromServer().catch(() => {});
+    return { success: true };
+  };
+
   return (
-    <AuthContext.Provider value={{ login, register, verifyEmail, resendCode, forgotPassword, resetPassword, googleLogin, logout, user, userToken, isLoading, updateUserAvatar, updateUserName, acceptLegal, isBotBypassed, setBotBypassed }}>
+    <AuthContext.Provider value={{ login, register, verifyEmail, resendCode, forgotPassword, resetPassword, googleLogin, completeExternalLogin, logout, user, userToken, isLoading, updateUserAvatar, updateUserName, acceptLegal, isBotBypassed, setBotBypassed }}>
       {children}
     </AuthContext.Provider>
   );

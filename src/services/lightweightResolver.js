@@ -1232,6 +1232,13 @@ export async function matchAndVerifyCandidate(candidates, seasonNumber = 1, anim
     };
 
     validScored.slice(0, 5).forEach(pushForVerify);
+    // Include MOVIE candidates that have a pinpoint title match even if AniList lists it as TV (e.g. Kaguya-sama 4th Season / First Kiss wa Owaranai)
+    if (targetFormat === 'TV') {
+      candidates
+        .filter(c => c && c.url && /\/anime\/[^/?#]+/i.test(c.url) && isMovie(c) && hasPinpointTitleMatch(c, animeInfo))
+        .slice(0, 3)
+        .forEach(c => pushForVerify({ cand: c, strictScore: 2000, exactTitleMatch: true }));
+    }
     // Also include top raw catalog hits of matching format in case season heuristic missed a quirky title
     if (toVerify.length < 6) {
       pool
@@ -2019,6 +2026,25 @@ export function completeMissingEpisodes(extractedEpisodes, targetTotal = 0, anim
 export async function fetchEpisodesForAnime(animeOverviewUrl, targetTotal = 0, animeTitle = '', targetFormat = '', batchLimit = 50) {
   if (!animeOverviewUrl) return [];
 
+  // Native Electron Desktop IPC path (pure Node.js, zero CORS)
+  if (typeof window !== 'undefined' && window.__CLOFTHEL_DESKTOP__?.fetchEpisodesForAnime) {
+    try {
+      const desktopEps = await window.__CLOFTHEL_DESKTOP__.fetchEpisodesForAnime(animeOverviewUrl);
+      if (Array.isArray(desktopEps) && desktopEps.length > 0) {
+        const sliced = batchLimit && batchLimit > 0 ? desktopEps.slice(0, batchLimit) : desktopEps;
+        sliced.totalCount = desktopEps.length;
+        sliced.overviewUrl = animeOverviewUrl;
+        sliced.paginationLinks = [];
+        sliced.hasMore = desktopEps.length > sliced.length;
+        sliced.fromApi = true;
+        sliced.allEpisodes = desktopEps;
+        return sliced;
+      }
+    } catch (e) {
+      console.warn('[Resolver Desktop IPC] fetchEpisodesForAnime error:', e?.message);
+    }
+  }
+
   // Primary: tranimeizle.live JSON API (returns ALL real episodes with exact irregular slugs!)
   const slug = extractSlugFromUrl(animeOverviewUrl);
   if (slug && animeOverviewUrl.includes('/anime/')) {
@@ -2373,6 +2399,15 @@ export async function probeDirectSlugsApi(animeInfo = {}, targetSeason = 1) {
  * 4. Fetches exact episode slugs via GET /api/anime/{slug}/episodes?limit=3000
  */
 export async function searchAndExtractEpisodes(animeInput, seasonNum = 1, targetTotalInput = 0, targetFormatInput = '') {
+  // Native Electron Desktop IPC path (dedicated Node.js scraper, zero CORS)
+  if (typeof window !== 'undefined' && window.__CLOFTHEL_DESKTOP__?.searchAndExtractEpisodes) {
+    try {
+      return await window.__CLOFTHEL_DESKTOP__.searchAndExtractEpisodes(animeInput, seasonNum);
+    } catch (e) {
+      console.warn('[Resolver Desktop IPC] searchAndExtractEpisodes error:', e?.message);
+    }
+  }
+
   const targetSeason = parseInt(seasonNum, 10) || 1;
   const animeInfo = typeof animeInput === 'object' && animeInput !== null
     ? { ...animeInput }
@@ -2515,6 +2550,15 @@ export async function searchAndExtractEpisodes(animeInput, seasonNum = 1, target
  */
 export async function resolveEpisodeStream(episodeUrl, fansubPriority = ['TRanimeizle', 'seicode', 'BabaPro Fansub']) {
   if (!episodeUrl) return null;
+
+  // Native Electron Desktop IPC path (dedicated Node.js stream + local HLS proxy)
+  if (typeof window !== 'undefined' && window.__CLOFTHEL_DESKTOP__?.resolveEpisodeStream) {
+    try {
+      return await window.__CLOFTHEL_DESKTOP__.resolveEpisodeStream(episodeUrl, fansubPriority);
+    } catch (e) {
+      console.warn('[Resolver Desktop IPC] resolveEpisodeStream error:', e?.message);
+    }
+  }
 
   // Primary: tranimeizle.live JSON API
   const epSlug = extractSlugFromUrl(episodeUrl);

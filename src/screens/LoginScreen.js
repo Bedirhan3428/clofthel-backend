@@ -17,7 +17,10 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import * as WebBrowser from 'expo-web-browser';
 import { AuthContext } from '../context/AuthContext';
 import { COLORS, SPACING, FONT_WEIGHTS, BORDER_RADIUS } from '../constants/theme';
+import { API_BASE_URL } from '../constants/config';
+import { apiFetch } from '../services/api';
 import { useAlert } from '../context/AlertContext';
+import { Linking } from 'react-native';
 
 let GoogleSignin = null;
 try {
@@ -27,8 +30,15 @@ try {
 WebBrowser.maybeCompleteAuthSession();
 
 export default function LoginScreen({ navigation }) {
-  const { login, googleLogin, forgotPassword, resetPassword } = useContext(AuthContext);
+  const { login, googleLogin, completeExternalLogin, forgotPassword, resetPassword } = useContext(AuthContext);
   const { showAlert } = useAlert();
+  const desktopPollRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (desktopPollRef.current) clearInterval(desktopPollRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (GoogleSignin && typeof GoogleSignin.configure === 'function') {
@@ -132,6 +142,58 @@ export default function LoginScreen({ navigation }) {
   };
 
   const handleGoogleLogin = async () => {
+    // Desktop / Web: Open signed clofthel.com.tr/auth/desktop link in default browser & poll for completion
+    if (Platform.OS === 'web') {
+      try {
+        setErrorMsg('');
+        setIsLoading(true);
+        const initRes = await apiFetch(`${API_BASE_URL}/auth/desktop-session/init`, { method: 'POST' });
+        const initJson = await initRes.json();
+        if (!initJson?.success || !initJson?.loginUrl) {
+          setIsLoading(false);
+          setErrorMsg(initJson?.error || 'Tarayıcı giriş bağlantısı oluşturulamadı.');
+          return;
+        }
+
+        await Linking.openURL(initJson.loginUrl);
+
+        if (desktopPollRef.current) clearInterval(desktopPollRef.current);
+        let attempts = 0;
+        desktopPollRef.current = setInterval(async () => {
+          attempts++;
+          if (attempts > 180) {
+            clearInterval(desktopPollRef.current);
+            desktopPollRef.current = null;
+            setIsLoading(false);
+            setErrorMsg('Giriş zaman aşımına uğradı. Tekrar deneyin.');
+            return;
+          }
+          try {
+            const pRes = await apiFetch(
+              `${API_BASE_URL}/auth/desktop-session/poll?s=${encodeURIComponent(initJson.sessionId)}&sig=${encodeURIComponent(initJson.sig)}`
+            );
+            const pJson = await pRes.json();
+            if (pJson?.status === 'completed' && pJson?.token && pJson?.user) {
+              clearInterval(desktopPollRef.current);
+              desktopPollRef.current = null;
+              await completeExternalLogin(pJson.token, pJson.user);
+              setIsLoading(false);
+              navigation.replace('Home');
+            } else if (pJson?.status === 'expired' || pJson?.status === 'invalid') {
+              clearInterval(desktopPollRef.current);
+              desktopPollRef.current = null;
+              setIsLoading(false);
+              setErrorMsg('Giriş bağlantısının süresi doldu.');
+            }
+          } catch {}
+        }, 2000);
+      } catch (e) {
+        setIsLoading(false);
+        setErrorMsg('Tarayıcı girişi başlatılamadı.');
+      }
+      return;
+    }
+
     if (!GoogleSignin) {
       showAlert('Desteklenmiyor', 'Google ile giriş yalnızca derlenmiş uygulamada çalışır.');
       return;

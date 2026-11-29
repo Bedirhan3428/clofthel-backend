@@ -1,0 +1,43 @@
+name: Build Windows Desktop (.exe)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install root dependencies
+        run: npm ci --legacy-peer-deps
+
+      - name: Export Expo Web bundle
+        run: npx expo export --platform web --output-dir desktop/web-dist
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm install
+
+      - name: Build Windows Portable & Setup .exe
+        working-directory: desktop
+        run: npm run build:win
+
+      - name: Upload Windows installers to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-desktop
+          name: Clofthel Windows Desktop (Latest)
+          files: |
+            desktop/release/Clofthel-Portable-*.exe
+            desktop/release/Clofthel-Setup-*.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

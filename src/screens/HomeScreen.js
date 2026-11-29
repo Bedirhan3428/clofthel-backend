@@ -9,6 +9,7 @@ import {
   StatusBar,
   TouchableOpacity,
   Linking,
+  Platform,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation, useIsFocused } from '@react-navigation/native';
@@ -360,7 +361,10 @@ export default function HomeScreen() {
 
       <Animated.ScrollView
         style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          Platform.OS === 'web' && { maxWidth: 1420, width: '100%', alignSelf: 'center' },
+        ]}
         showsVerticalScrollIndicator={false}
         onScroll={scrollHandler}
         scrollEventThrottle={16}
@@ -539,19 +543,19 @@ const styles = StyleSheet.create({
 
   // ── Compact Single-Row AI + Genre Strip ───────
   quickStripScroll: {
-    marginTop: 2,
+    marginTop: Platform.OS === 'web' ? 8 : 2,
     marginBottom: SPACING.xl,
   },
   quickStripList: {
     paddingHorizontal: SPACING.lg,
-    gap: SPACING.sm,
+    gap: Platform.OS === 'web' ? 12 : SPACING.sm,
   },
   aiChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+    gap: 8,
+    paddingHorizontal: Platform.OS === 'web' ? 22 : 14,
+    paddingVertical: Platform.OS === 'web' ? 12 : 8,
     borderRadius: BORDER_RADIUS.pill,
     backgroundColor: COLORS.accentGlowSubtle,
     borderWidth: 1,
@@ -559,15 +563,15 @@ const styles = StyleSheet.create({
   },
   aiChipText: {
     color: COLORS.textPrimary,
-    fontSize: 13,
+    fontSize: Platform.OS === 'web' ? 15 : 13,
     fontWeight: FONT_WEIGHTS.semibold,
   },
   genrePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 13,
-    paddingVertical: 8,
+    gap: 8,
+    paddingHorizontal: Platform.OS === 'web' ? 20 : 13,
+    paddingVertical: Platform.OS === 'web' ? 12 : 8,
     borderRadius: BORDER_RADIUS.pill,
     backgroundColor: COLORS.bgSecondary,
     borderWidth: 1,
@@ -575,7 +579,7 @@ const styles = StyleSheet.create({
   },
   genreName: {
     color: COLORS.textPrimary,
-    fontSize: 13,
-    fontWeight: FONT_WEIGHTS.medium,
+    fontSize: Platform.OS === 'web' ? 15 : 13,
+    fontWeight: FONT_WEIGHTS.semibold,
   },
 });
