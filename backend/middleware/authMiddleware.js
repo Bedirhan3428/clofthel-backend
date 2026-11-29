@@ -92,6 +92,15 @@ const verifyRequestSignature = (req, res, next) => {
     return next();
   }
 
+  // Allow official Clofthel web auth page (clofthel.com.tr/auth/desktop) for login/google/complete
+  const origin = String(req.headers.origin || '').replace(/\/+$/, '');
+  const isOfficialWebOrigin = origin === 'https://clofthel.com.tr' || origin === 'https://www.clofthel.com.tr';
+  const webAuthPaths = ['/api/auth/google', '/api/auth/login', '/api/auth/desktop-session/complete'];
+  if (isOfficialWebOrigin && webAuthPaths.some(p => req.originalUrl.startsWith(p))) {
+    req.isWebClient = true;
+    return next();
+  }
+
   if (!secret) {
     console.error('❌ MOBILE_APP_SECRET .env dosyasında tanımlı değil!');
     return res.status(500).json({ success: false, error: 'Sunucu yapılandırma hatası.' });
