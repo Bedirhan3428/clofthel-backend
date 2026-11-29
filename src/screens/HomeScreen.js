@@ -59,6 +59,16 @@ const GENRES = [
   { name: 'Romantik', query: 'Romantik', icon: 'heart-outline' },
   { name: 'Bilim Kurgu', query: 'Bilim Kurgu', icon: 'planet-outline' },
   { name: 'Gizem', query: 'Gizem', icon: 'eye-outline' },
+  { name: 'Gerilim', query: 'Gerilim', icon: 'pulse-outline' },
+  { name: 'Psikolojik', query: 'Psikolojik', icon: 'bulb-outline' },
+  { name: 'Korku', query: 'Korku', icon: 'skull-outline' },
+  { name: 'Doğaüstü', query: 'Doğaüstü', icon: 'moon-outline' },
+  { name: 'Hayattan Kesitler', query: 'Hayattan Kesitler', icon: 'cafe-outline' },
+  { name: 'Spor', query: 'Spor', icon: 'football-outline' },
+  { name: 'Mecha', query: 'Mecha', icon: 'hardware-chip-outline' },
+  { name: 'Müzik', query: 'Müzik', icon: 'musical-notes-outline' },
+  { name: 'Mahou Shoujo', query: 'Mahou Shoujo', icon: 'star-outline' },
+  { name: 'Ecchi', query: 'Ecchi', icon: 'flame-outline' },
 ];
 
 export default function HomeScreen() {

@@ -279,7 +279,7 @@ export async function fetchAnimesByGenre(genre, page = 1, perPage = 20) {
   const query = `
     query ($genre: String, $page: Int, $perPage: Int) {
       Page(page: $page, perPage: $perPage) {
-        media(type: ANIME, genre: $genre, status_in: [RELEASING, FINISHED], sort: POPULARITY_DESC, format_not: MUSIC) {
+        media(type: ANIME, genre: $genre, status_in: [RELEASING, FINISHED], sort: POPULARITY_DESC) {
           id
           idMal
           title { romaji english native }
@@ -314,7 +314,7 @@ export async function searchAnimes(searchQuery, page = 1, perPage = 20) {
   const query = `
     query ($search: String, $page: Int, $perPage: Int) {
       Page(page: $page, perPage: $perPage) {
-        media(type: ANIME, search: $search, sort: SEARCH_MATCH, format_not: MUSIC) {
+        media(type: ANIME, search: $search, sort: SEARCH_MATCH) {
           id
           idMal
           title { romaji english native }
@@ -340,17 +340,7 @@ export async function searchAnimes(searchQuery, page = 1, perPage = 20) {
   const mediaList = data?.Page?.media || [];
   return mediaList
     .map(formatAniListMedia)
-    .filter(item => {
-      if (!item) return false;
-      const fmt = (item.format || '').toUpperCase();
-      // TV, ONA (Netflix/Web dizileri) ve MOVIE (Film) kabul edilir; OVA, SPECIAL, MUSIC, TV_SHORT elenir.
-      if (!['TV', 'ONA', 'MOVIE'].includes(fmt)) return false;
-      const titleStr = `${item.title || ''} ${item.title_romaji || ''} ${item.title_english || ''} ${item.title_native || ''}`.toLowerCase();
-      if (/(?:özel|ozel|özet|offline|chibi|omake|picture drama|audio drama|drama cd|side story|tokubetsu|soushuuhen|parody|parodi|petit|puchi|bonus|extras|short anime|kısa anime|kisa anime|\b(?:ova|oad|sp|special|specials|recap)\b)/i.test(titleStr)) {
-        return false;
-      }
-      return true;
-    });
+    .filter(Boolean);
 }
 
 /**

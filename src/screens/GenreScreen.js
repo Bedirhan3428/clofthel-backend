@@ -28,10 +28,16 @@ const GENRE_MAP = {
   'Sci-Fi': 'Sci-Fi',
   'Korku': 'Horror',
   'Gizem': 'Mystery',
+  'Gerilim': 'Thriller',
   'Psikolojik': 'Psychological',
+  'Doğaüstü': 'Supernatural',
   'Doğaüstü Güçler': 'Supernatural',
   'Spor': 'Sports',
   'Hayattan Kesitler': 'Slice of Life',
+  'Mecha': 'Mecha',
+  'Müzik': 'Music',
+  'Mahou Shoujo': 'Mahou Shoujo',
+  'Ecchi': 'Ecchi',
 };
 
 export default function GenreScreen({ route, navigation }) {
