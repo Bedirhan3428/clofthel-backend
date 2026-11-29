@@ -10,4 +10,6 @@ contextBridge.exposeInMainWorld('__CLOFTHEL_DESKTOP__', {
     ipcRenderer.invoke('clofthel:resolve-stream', episodeUrl, fansubPriority),
   fetchEpisodesForAnime: (overviewUrl) =>
     ipcRenderer.invoke('clofthel:fetch-episodes', overviewUrl),
+  openExternal: (url) =>
+    ipcRenderer.invoke('clofthel:open-external', url),
 });

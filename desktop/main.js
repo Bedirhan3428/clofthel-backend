@@ -349,6 +349,15 @@ async function createWindow() {
     return Array.isArray(eps?.allEpisodes) ? eps.allEpisodes : (Array.isArray(eps) ? eps : []);
   });
 
+  ipcMain.removeHandler('clofthel:open-external');
+  ipcMain.handle('clofthel:open-external', async (_ev, url) => {
+    if (url && typeof url === 'string' && /^https?:\/\//i.test(url)) {
+      await shell.openExternal(url);
+      return true;
+    }
+    return false;
+  });
+
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,

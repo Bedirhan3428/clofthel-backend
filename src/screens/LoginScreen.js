@@ -155,7 +155,11 @@ export default function LoginScreen({ navigation }) {
           return;
         }
 
-        await Linking.openURL(initJson.loginUrl);
+        if (typeof window !== 'undefined' && window.__CLOFTHEL_DESKTOP__?.openExternal) {
+          await window.__CLOFTHEL_DESKTOP__.openExternal(initJson.loginUrl);
+        } else {
+          await Linking.openURL(initJson.loginUrl);
+        }
 
         if (desktopPollRef.current) clearInterval(desktopPollRef.current);
         let attempts = 0;
