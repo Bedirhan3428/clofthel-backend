@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   FaAndroid,
+  FaWindows,
   FaStar,
   FaTimes,
   FaSearch,
@@ -44,7 +45,7 @@ const PATCH_NOTES = [
   {
     version: 'v1.9.0',
     date: 'Güncel Sürüm',
-    text: 'Cihazın NPU ve GPU birimini kullanan gerçek 2K AI yükseltici (isteğe bağlı 2.5 MB model indirme), yeni brush logo ve webden doğrudan uygulamada anime açma desteği.',
+    text: 'Windows masaüstü (.exe) sürümü, konuşan AI anime öneri asistanı, tüm 18 anime türü, yeni brush logo ve webden doğrudan uygulamada anime açma desteği.',
   },
   {
     version: 'v1.8.0',
@@ -419,13 +420,22 @@ export default function Home() {
             </a>
           </nav>
 
-          <a
-            href="/api/download-apk"
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#f5f5f7] hover:bg-white text-[#0a0a0c] text-xs sm:text-sm font-semibold transition-colors"
-          >
-            <FaDownload className="w-3 h-3" />
-            APK İndir
-          </a>
+          <div className="flex items-center gap-2">
+            <a
+              href="/api/download-exe"
+              className="hidden sm:inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#121216] hover:bg-[#1a1a20] border border-white/[0.08] text-[#f5f5f7] text-xs sm:text-sm font-semibold transition-colors"
+            >
+              <FaWindows className="w-3.5 h-3.5 text-[#f43f5e]" />
+              Windows (.exe)
+            </a>
+            <a
+              href="/api/download-apk"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#f5f5f7] hover:bg-white text-[#0a0a0c] text-xs sm:text-sm font-semibold transition-colors"
+            >
+              <FaDownload className="w-3 h-3" />
+              APK İndir
+            </a>
+          </div>
         </div>
       </header>
 
@@ -437,7 +447,7 @@ export default function Home() {
           <div className="relative z-10 max-w-3xl mx-auto text-center flex flex-col items-center animate-fade-in">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#121216] border border-white/[0.08] text-xs font-medium text-[#a1a1aa] mb-7">
               <span className="w-1.5 h-1.5 rounded-full bg-[#f43f5e]" />
-              <span>Clofthel v{APP_VERSION} · Android</span>
+              <span>Clofthel v{APP_VERSION} · Android & Windows</span>
             </div>
 
             <h1 className="text-4xl sm:text-6xl md:text-7xl font-extrabold tracking-tight leading-[1.06] text-[#f5f5f7]">
@@ -447,12 +457,12 @@ export default function Home() {
             </h1>
 
             <p className="text-[#a1a1aa] text-base sm:text-lg max-w-xl mt-6 leading-relaxed">
-              Reklamsız akış, bulut senkronizasyonu ve akıllı oynatıcı tek bir minimalist Android uygulamasında.
+              Reklamsız akış, bulut senkronizasyonu ve akıllı oynatıcı Android ve Windows&apos;ta.
             </p>
 
             <div
               id="download-section"
-              className="flex flex-col sm:flex-row items-center justify-center gap-3.5 mt-10 w-full sm:w-auto"
+              className="flex flex-col sm:flex-row flex-wrap items-center justify-center gap-3.5 mt-10 w-full sm:w-auto"
             >
               <a
                 href="/api/download-apk"
@@ -460,6 +470,14 @@ export default function Home() {
               >
                 <FaAndroid className="w-5 h-5 text-[#0a0a0c]" />
                 Android İndir (v{APP_VERSION})
+              </a>
+
+              <a
+                href="/api/download-exe"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-7 py-3.5 rounded-full bg-[#f43f5e] hover:bg-[#fb5671] text-white font-bold text-sm sm:text-base transition-transform active:scale-[0.98]"
+              >
+                <FaWindows className="w-4 h-4 text-white" />
+                Windows İndir (.exe)
               </a>
 
               <a

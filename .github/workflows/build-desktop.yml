@@ -2,6 +2,11 @@ name: Build Windows Desktop (.exe)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/build-desktop.yml'
 
 jobs:
   build-windows:
